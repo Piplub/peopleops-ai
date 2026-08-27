@@ -125,12 +125,14 @@ def build_team_week(person_week: pd.DataFrame, roster_week: pd.DataFrame) -> pd.
 def build_company_week(team_week: pd.DataFrame) -> pd.DataFrame:
     cw = team_week.groupby("week_index").agg(
         headcount=("headcount", "sum"),
+        work_hours_sum=("work_hours_sum", "sum"),
         overtime_sum=("overtime_sum", "sum"),
         leave_days_sum=("leave_days_sum", "sum"),
         person_days=("person_days", "sum"),
         late_count=("late_count", "sum"),
     ).reset_index()
     cw["overtime_avg"] = cw["overtime_sum"] / cw["headcount"]
+    cw["work_hours_avg"] = cw["work_hours_sum"] / cw["headcount"]
     cw["leave_day_rate"] = cw["leave_days_sum"] / cw["person_days"]
     return cw
 

@@ -211,6 +211,8 @@ def run_agent(user_message: str, history: list[dict] | None = None) -> AgentTurn
 
         parsed = _info_response("요청 처리가 단계 제한을 초과했습니다. "
                                 "질문을 더 구체적으로 나누어 주세요.")
+        history.append({"role": "assistant",
+                        "content": json.dumps(parsed, ensure_ascii=False)})
         return AgentTurn(parsed=parsed, tool_calls=tool_calls, history=history)
 
     except anthropic.AuthenticationError:
@@ -225,6 +227,9 @@ def run_agent(user_message: str, history: list[dict] | None = None) -> AgentTurn
     except anthropic.APIConnectionError:
         return AgentTurn(parsed=None, tool_calls=tool_calls, history=history,
                          error="API 서버에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.")
+    except Exception as exc:  # 자격 증명 미해결(TypeError) 등 SDK 외 예외도 UI 안내로 변환
+        return AgentTurn(parsed=None, tool_calls=tool_calls, history=history,
+                         error=f"요청 처리 중 오류가 발생했습니다: {exc}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

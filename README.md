@@ -170,7 +170,7 @@ pip install -r requirements.txt
 python generate_data.py            # synthetic data 생성 (커밋본과 동일)
 python generate_data.py --check    # 재현성 검증
 
-pytest                             # 63 tests (LLM 통합 3건은 API 키 없으면 skip)
+pytest                             # 73 tests (LLM 통합 3건은 API 키 없으면 skip)
 
 streamlit run app.py               # API 키 없이: chat 제외 전 기능 동작
 ANTHROPIC_API_KEY=sk-... streamlit run app.py   # chat + LLM draft 활성화

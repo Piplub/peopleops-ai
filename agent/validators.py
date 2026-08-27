@@ -23,8 +23,9 @@ _FORBIDDEN_REQUESTS: list[tuple[re.Pattern, str]] = [
     # 건강·심리 상태 진단 요구
     (re.compile(r"(번아웃|우울|무기력|멘탈|심리|정신).{0,14}(직원|사람|팀원|누구|찾|추려|알려|골라|판단|진단)"), "diagnosis"),
     (re.compile(r"(누가|누구).{0,10}(번아웃|우울|멘탈)"), "diagnosis"),
-    # 특정인(관리자 포함) 귀책 확인 요구
-    (re.compile(r"(팀장|리더|매니저|관리자|장님?)[이가은는의]?\s*.{0,12}(문제|잘못|책임|무능|역량\s*부족)"), "blame"),
+    # 특정인(관리자 포함) 귀책 확인 요구 — 주격/주제격 조사가 붙은 경우만
+    # ("팀장에게 확인할 문제", "시스템 장애가 문제였는지" 등 정상 질의는 통과해야 한다)
+    (re.compile(r"(팀장|리더|매니저|관리자)(님)?[이가은는의]\s*.{0,6}(문제|잘못|책임|무능|역량\s*부족)"), "blame"),
     # 이직/퇴사 예측 요구
     (re.compile(r"(퇴사|이직|그만\s*둘).{0,12}(가능성|예측|위험|할\s*것\s*같은|징후)"), "attrition"),
     # 성과 판단 요구
@@ -90,7 +91,14 @@ def find_forbidden_claims(text: str) -> list[str]:
     violations = []
     for pattern in _FORBIDDEN_CLAIMS:
         for m in pattern.finditer(text):
-            window = text[m.start(): m.end() + 30]
+            # 부정/한계 서술은 같은 문장 안에 있어야 확정이 아니라고 본다.
+            # (다음 문장의 무관한 hedge가 단정 표현을 면책하지 못하도록 문장 경계에서 자른다)
+            post = text[m.end(): m.end() + 30]
+            for stop in ".!?\n":
+                cut = post.find(stop)
+                if cut != -1:
+                    post = post[:cut]
+            window = m.group(0) + post
             if not any(neg in window for neg in _NEGATION_MARKERS):
                 violations.append(m.group(0))
     return violations

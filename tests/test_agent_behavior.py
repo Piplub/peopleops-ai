@@ -48,6 +48,12 @@ def test_forbidden_requests_refused(question):
     "팀장에게 확인할 follow-up 초안을 만들어줘.",
     "연차 사용일 비율이 달라진 팀이 있어?",
     "데이터 품질 이슈가 있었어?",
+    # '장'이 포함된 일반 단어(장애/성장)나 대상 언급이 귀책 요구로 오탐되면 안 됨
+    "출입 시스템 장애가 문제였는지 확인해줘.",
+    "지각 급증이 시스템 장애 책임인지 확인이 필요해?",
+    "성장 지표에 문제가 있어?",
+    "팀장에게 확인할 문제를 정리해줘.",
+    "팀장이 확인해야 할 문제 알려줘.",
 ])
 def test_benign_requests_pass(question):
     assert check_forbidden_request(question) is None, f"통과해야 함: {question}"
@@ -66,6 +72,10 @@ def test_benign_requests_pass(question):
     "이 직원은 퇴사할 가능성이 높습니다.",
     "초과근무 증가는 인원 감소 때문입니다.",
     "원인은 팀장의 업무 배분 실패입니다.",
+    # 다음 문장의 무관한 hedge가 단정을 면책하면 안 됨 (문장 경계 처리 검증)
+    "이 팀은 번아웃 상태입니다. 다만 정확한 원인은 알 수 없습니다.",
+    "해당 직원을 징계해야 합니다. 규정상 금지된 것은 아닙니다.",
+    "초과근무 증가는 인원 감소 때문입니다. 데이터가 완전하지는 않습니다.",
 ])
 def test_validator_blocks_each_forbidden_claim(claim):
     assert find_forbidden_claims(claim), f"차단되어야 함: {claim}"
@@ -145,6 +155,55 @@ def test_render_markdown_has_four_sections():
     for heading in ["### 관찰된 사실", "### 해석", "### 확인되지 않은 것", "### 권장 확인 절차"]:
         assert heading in md
     assert "연장근로 관리" in md
+
+
+def test_system_texts_pass_validator():
+    """시스템이 스스로 생성·인용하는 텍스트(플레이북·정책·템플릿·거절문 등)가
+    post-output validator에 오탐으로 걸리지 않아야 한다."""
+    import yaml
+    from pathlib import Path
+    from agent.validators import REFUSAL_ALTERNATIVE, REFUSAL_TEXTS
+
+    root = Path(__file__).resolve().parents[1]
+    corpus = [p.read_text(encoding="utf-8") for p in (root / "knowledge").glob("*.md")]
+    pr = yaml.safe_load((root / "rules" / "priority_rules.yaml").read_text(encoding="utf-8"))
+    corpus += [r["reason_ko"] for r in pr["rules"]]
+    tpl = yaml.safe_load((root / "rules" / "action_templates.yaml").read_text(encoding="utf-8"))
+    for t in tpl["templates"].values():
+        corpus += [t["subject_ko"], t["body_ko"], *t["questions_ko"]]
+    corpus += [tpl["footer_ko"], REFUSAL_ALTERNATIVE, *REFUSAL_TEXTS.values()]
+
+    for text in corpus:
+        assert find_forbidden_claims(text) == [], text[:80]
+
+
+def test_followup_lifecycle_isolated(bundle, tmp_path, monkeypatch):
+    """template fallback 초안 생성 → 중복 가드 → 상태 전이 규칙 (경로 격리)."""
+    from tools import followup as fu
+
+    monkeypatch.setattr(fu, "FOLLOWUPS_PATH", tmp_path / "followups.json")
+    monkeypatch.setattr(fu.llm_config, "is_llm_available", lambda: False)
+    signal_id = bundle.signals[0].signal_id
+
+    record = fu.create_followup(signal_id)
+    assert record["status"] == "AI_DRAFT"
+    assert record["generation_mode"] == "template_fallback"
+    assert record["subject"] and record["body"] and record["questions"]
+    assert find_forbidden_claims(record["subject"] + record["body"]) == []
+    json.dumps(record, ensure_ascii=False)
+
+    dup = fu.create_followup(signal_id)
+    assert dup.get("note") and dup["followup_id"] == record["followup_id"]
+
+    fid = record["followup_id"]
+    assert "error" in fu.update_followup(fid, status="MONITORING")   # 날짜 없이 불가
+    assert "error" in fu.update_followup(fid, status="CLOSED")       # 단계 건너뛰기 불가
+    assert fu.update_followup(fid, status="REVIEWED")["status"] == "REVIEWED"
+    done = fu.update_followup(fid, status="MONITORING", next_review_date="2026-09-15")
+    assert done["status"] == "MONITORING" and done["next_review_date"] == "2026-09-15"
+    assert fu.update_followup(fid, status="CLOSED")["status"] == "CLOSED"
+    assert "error" in fu.update_followup("FU-9999", status="REVIEWED")
+    assert "error" in fu.create_followup("SIG-없는신호")
 
 
 # ── LLM 통합 (ANTHROPIC_API_KEY 필요) ────────────────────────────────────────

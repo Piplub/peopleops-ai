@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 DEFAULT_MODEL = "claude-sonnet-5"
 MAX_TOKENS = 8192
@@ -17,7 +16,6 @@ def effort_level() -> str:
 
 
 def is_llm_available() -> bool:
-    """API 자격 증명 존재 여부 (환경변수 또는 anthropic CLI 프로필 디렉토리)."""
-    if os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"):
-        return True
-    return (Path.home() / ".config" / "anthropic").exists()
+    """API 자격 증명 존재 여부. anthropic SDK(1.x)는 환경변수로만 자격을 해석하므로
+    그 외 경로(프로필 디렉토리 등)를 신뢰하지 않는다."""
+    return bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"))
