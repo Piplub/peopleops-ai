@@ -1,0 +1,57 @@
+# 검토 우선순위 규칙 — PeopleOps AI
+#
+# Priority는 사람이나 조직의 위험도가 아니라 "HR 검토 우선순위"다.
+#   HIGH         = 우선 확인이 필요한 운영 신호
+#   ATTENTION    = 확인을 권장하는 운영 신호
+#   CANDIDATE    = 탐색 분석에서 발견된 추가 확인 후보
+#   DATA_QUALITY = 분석 전에 데이터 검증이 필요한 항목
+#
+# 숫자 점수는 만들지 않는다 (가짜 정밀도 방지). 위 4개 categorical만 사용한다.
+# 본 규칙 역시 synthetic demo 가정이며 실제 적용 시 조직별 calibration이 필요하다.
+#
+# 평가: 위에서부터 첫 매칭 규칙이 priority를 결정하고,
+#       매칭된 모든 규칙의 reason_ko가 근거로 누적된다.
+# when 조건: signal_type(필수), concurrent_same_target(같은 대상에 함께 발화한
+#            signal_type 목록), evidence.<key>__lt/__lte/__gt/__gte/__eq
+
+rules:
+  - id: high_compound_team_strain
+    when:
+      signal_type: SUSTAINED_OVERTIME_INCREASE
+      concurrent_same_target: [LOW_LEAVE_USAGE]
+    priority: HIGH
+    reason_ko: "초과근무의 지속적 증가와 연차 사용일 비율 감소가 같은 팀에서 동시에 관측됨 (인과관계는 미확인)"
+
+  - id: high_overtime_with_headcount_drop
+    when:
+      signal_type: SUSTAINED_OVERTIME_INCREASE
+      evidence:
+        headcount_delta__lt: 0
+    priority: HIGH
+    reason_ko: "초과근무 증가 기간 중 팀 인원 감소가 함께 관측됨 (인과관계는 미확인)"
+
+  - id: attention_overtime_increase
+    when:
+      signal_type: SUSTAINED_OVERTIME_INCREASE
+    priority: ATTENTION
+    reason_ko: "초과근무가 지속적으로 증가하는 추세가 관측됨"
+
+  - id: attention_high_overtime
+    when:
+      signal_type: SUSTAINED_HIGH_OVERTIME
+    priority: ATTENTION
+    reason_ko: "고강도 초과근무가 장기간 유지되고 있어 운영 상황 확인이 권장됨"
+
+  - id: attention_org_lateness
+    when:
+      signal_type: ORG_WIDE_LATENESS_SPIKE
+    priority: ATTENTION
+    reason_ko: "여러 조직에서 동시에 발생하여 공통 외부 요인 또는 시스템 이슈 가능성 확인 필요. 개인 단위 판단 대상이 아님"
+
+  - id: candidate_low_leave
+    when:
+      signal_type: LOW_LEAVE_USAGE
+    priority: CANDIDATE
+    reason_ko: "단독으로는 원인 판단이 어려운 탐색 신호. 프로젝트 일정 등 운영 맥락 확인 필요"
+
+default_priority: CANDIDATE
