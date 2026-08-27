@@ -18,6 +18,7 @@ from agent.config import MAX_TOKENS, effort_level, is_llm_available, model_name 
 from agent.prompts import RESPONSE_SCHEMA, SYSTEM_PROMPT
 from agent.validators import check_forbidden_request, safe_fallback_response, validate_response
 from analytics.calculate_metrics import TEAM_METRICS
+from analytics.compare_cohort import ALLOWED_COHORTS
 from analytics.pipeline import get_bundle
 from tools import followup as followup_tool
 from tools import hr_analytics
@@ -36,6 +37,7 @@ TOOL_DISPATCH = {
     "scan_hr_signals": hr_analytics.scan_hr_signals,
     "analyze_team": hr_analytics.analyze_team,
     "compare_to_baseline": hr_analytics.compare_to_baseline,
+    "compare_cohort": hr_analytics.compare_cohort,
     "search_hr_policy": search_hr_policy,
     "search_investigation_playbook": search_investigation_playbook,
     "create_followup": followup_tool.create_followup,
@@ -68,6 +70,13 @@ def build_tool_definitions() -> list[dict]:
              "segment": {"anyOf": [{"type": "string", "enum": teams}, {"type": "null"}],
                          "description": "팀 이름 또는 null(전사)"},
          }, ["metric", "segment"])},
+        {"name": "compare_cohort",
+         "description": "허용된 cohort 축으로 최근 4주 그룹 간 지표를 비교한다 (탐색 분석 — "
+                        "결과는 candidate이며 원인 판단 불가).",
+         "input_schema": _obj({
+             "metric": {"type": "string", "enum": list(TEAM_METRICS)},
+             "cohort": {"type": "string", "enum": list(ALLOWED_COHORTS)},
+         }, ["metric", "cohort"])},
         {"name": "search_hr_policy",
          "description": "가상 사규(HR Policy)에서 관련 조항을 검색한다. 규정 인용 전 반드시 호출.",
          "input_schema": _obj({"query": {"type": "string"}}, ["query"])},

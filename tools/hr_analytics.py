@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from analytics import compare_baseline
+from analytics import compare_baseline, compare_cohort as compare_cohort_mod
 from analytics.calculate_metrics import TEAM_METRICS
 from analytics.pipeline import get_bundle
 
@@ -86,6 +86,13 @@ def compare_to_baseline(metric: str, segment: str | None = None) -> dict:
     bundle = get_bundle()
     return compare_baseline.compare_to_baseline(bundle.metrics, bundle.taxonomy,
                                                 metric, segment)
+
+
+def compare_cohort(metric: str, cohort: str) -> dict:
+    """허용된 cohort 축(team/job_family/tenure_group/job_level)으로 그룹 간 비교."""
+    bundle = get_bundle()
+    return compare_cohort_mod.compare_cohort(bundle.metrics, bundle.taxonomy,
+                                             metric, cohort)
 
 
 def valid_metrics() -> list[str]:

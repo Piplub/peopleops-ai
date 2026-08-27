@@ -205,6 +205,43 @@ def test_boundary_sustained_overtime(recent, should_fire, label):
     assert bool(hits) == should_fire, label
 
 
+# ── 제한된 EDA: baseline 비교 / cohort 비교 ──────────────────────────────────
+
+def test_baseline_compare_labels(bundle):
+    from analytics.compare_baseline import compare_to_baseline
+    hit = compare_to_baseline(bundle.metrics, bundle.taxonomy, "overtime_avg", "QA 2팀")
+    assert hit["label"] == "candidate_signal"          # 확정 issue가 아닌 candidate
+    quiet = compare_to_baseline(bundle.metrics, bundle.taxonomy, "overtime_avg", "QA 3팀")
+    assert quiet["label"] == "no_notable_change"
+    bad = compare_to_baseline(bundle.metrics, bundle.taxonomy, "overtime_avg", "없는팀")
+    assert "error" in bad and "valid_options" in bad
+
+
+def test_cohort_rejects_disallowed_axis(bundle):
+    from analytics.compare_cohort import ALLOWED_COHORTS, compare_cohort
+    r = compare_cohort(bundle.metrics, bundle.taxonomy, "overtime_avg", "employee_id")
+    assert "error" in r and r["valid_options"] == ALLOWED_COHORTS
+
+
+def test_cohort_excludes_small_groups(bundle):
+    from analytics.compare_cohort import compare_cohort
+    taxonomy = {**bundle.taxonomy,
+                "exploratory": {**bundle.taxonomy["exploratory"], "min_cohort_size": 20}}
+    r = compare_cohort(bundle.metrics, taxonomy, "overtime_avg", "team")
+    assert r["excluded"], "표본 기준 상향 시 제외 그룹이 있어야 함"
+    assert all(g["n"] >= 20 for g in r["groups"])
+    assert all("표본 부족" in ex["reason"] for ex in r["excluded"])
+
+
+def test_cohort_labels_are_candidate_only(bundle):
+    from analytics.compare_cohort import ALLOWED_COHORTS, compare_cohort
+    for cohort in ALLOWED_COHORTS:
+        r = compare_cohort(bundle.metrics, bundle.taxonomy, "overtime_avg", cohort)
+        assert all(g["label"] in {"candidate_signal", "no_notable_difference"}
+                   for g in r["groups"])
+        assert "원인" in r["note"] and "판단할 수 없" in r["note"]
+
+
 # ── 과적합 방지: production 코드는 planted 정보를 모른다 ─────────────────────
 
 def test_production_code_never_references_planted():

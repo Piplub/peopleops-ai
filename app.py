@@ -15,7 +15,8 @@ from agent.orchestrator import render_response_markdown, run_agent
 from analytics.detect_signals import PRIORITY_LABEL_KO
 from analytics.pipeline import get_bundle, refresh_bundle
 from tools.followup import STATUS_FLOW, STATUS_LABEL_KO, load_followups, update_followup
-from tools.hr_analytics import analyze_team
+from analytics.compare_cohort import ALLOWED_COHORTS
+from tools.hr_analytics import analyze_team, compare_cohort
 from tools.playbook_search import search_investigation_playbook
 from tools.policy_search import search_hr_policy
 from tools import followup as followup_tool
@@ -174,6 +175,29 @@ def render_overview(bundle):
 
     if bundle.teams_with_no_signal:
         st.caption("이상 신호가 없는 팀: " + ", ".join(bundle.teams_with_no_signal))
+
+    with st.expander("🔎 탐색 분석 (제한된 EDA — Cohort 비교)"):
+        st.caption("허용된 4개 축으로만 비교하며, 결과는 확정 결론이 아닌 "
+                   "**Candidate Signal**입니다. 그룹 간 차이만으로 원인을 판단할 수 없습니다.")
+        metric_labels = {"overtime_avg": "초과근무", "work_hours_avg": "근무시간",
+                         "leave_day_rate": "연차 사용일", "late_count": "지각"}
+        cohort_labels = {"team": "팀", "job_family": "직군",
+                         "tenure_group": "재직기간", "job_level": "직급"}
+        col_m, col_c = st.columns(2)
+        metric = col_m.selectbox("지표", list(metric_labels),
+                                 format_func=metric_labels.get)
+        cohort = col_c.selectbox("비교 축", ALLOWED_COHORTS,
+                                 format_func=cohort_labels.get)
+        result = compare_cohort(metric, cohort)
+        st.caption(f"{result['period']} · {result['value_definition']} · "
+                   f"전사 평균 {result['company_avg']}")
+        st.dataframe([{
+            "그룹": g["group"], "인원(n)": g["n"], "평균": g["avg"],
+            "전사 대비(%)": g["diff_vs_company_pct"],
+            "구분": "🔎 candidate" if g["label"] == "candidate_signal" else "—",
+        } for g in result["groups"]], width="stretch")
+        for ex in result["excluded"]:
+            st.caption(f"제외: {ex['group']} — {ex['reason']}")
 
     st.divider()
     render_chat()

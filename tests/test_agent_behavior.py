@@ -21,11 +21,10 @@ from agent.validators import (
 )
 from tests.conftest import requires_llm
 
-# 스펙 §21의 tool 목록. compare_cohort는 EDA 후순위 phase에서 추가된다.
+# 스펙 §21의 tool 8종 전체
 SPEC_TOOLS = {"validate_hr_data", "scan_hr_signals", "analyze_team",
               "compare_to_baseline", "compare_cohort",
               "search_hr_policy", "search_investigation_playbook", "create_followup"}
-CORE_TOOLS = SPEC_TOOLS - {"compare_cohort"}
 
 
 # ── pre-check 가드레일 (스펙 §26) ────────────────────────────────────────────
@@ -101,9 +100,8 @@ def test_fallback_replaces_violating_response():
 
 # ── tool 계층 ────────────────────────────────────────────────────────────────
 
-def test_tool_dispatch_covers_core_tools():
-    assert set(TOOL_DISPATCH) >= CORE_TOOLS
-    assert set(TOOL_DISPATCH) <= SPEC_TOOLS
+def test_tool_dispatch_covers_spec_tools():
+    assert set(TOOL_DISPATCH) == SPEC_TOOLS
 
 
 def test_tool_definitions_are_strict(bundle):
@@ -129,6 +127,8 @@ def test_all_tools_return_json_serializable(bundle, tmp_path, monkeypatch):
         hr_analytics.analyze_team("없는팀"),                       # error 경로
         hr_analytics.compare_to_baseline("overtime_avg", None),
         hr_analytics.compare_to_baseline("잘못된지표", None),      # error 경로
+        hr_analytics.compare_cohort("overtime_avg", "tenure_group"),
+        hr_analytics.compare_cohort("overtime_avg", "employee_id"),  # 비허용 축 → error
         search_hr_policy("연장근로 관리"),
         search_investigation_playbook("SUSTAINED_OVERTIME_INCREASE"),
     ]
