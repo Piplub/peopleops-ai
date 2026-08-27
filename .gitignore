@@ -1,0 +1,11 @@
+# environment
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# runtime state (human-review workflow data, not source)
+data/followups.json
+
+# local secrets
+.env
