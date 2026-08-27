@@ -173,10 +173,23 @@ python generate_data.py --check    # 재현성 검증
 pytest                             # 73 tests (LLM 통합 3건은 API 키 없으면 skip)
 
 streamlit run app.py               # API 키 없이: chat 제외 전 기능 동작
-ANTHROPIC_API_KEY=sk-... streamlit run app.py   # chat + LLM draft 활성화
 ```
 
-환경변수: `PEOPLEOPS_MODEL`(기본 `claude-sonnet-5`), `PEOPLEOPS_EFFORT`(기본 `medium`).
+**API 키 설정** (chat + LLM draft 활성화 — 키는 어떤 경우에도 repo에 커밋하지 않습니다):
+
+```bash
+cp .env.example .env               # .env에 ANTHROPIC_API_KEY 기입 (gitignore 대상, 자동 로드)
+streamlit run app.py
+```
+
+환경변수: `PEOPLEOPS_MODEL`(기본 `claude-sonnet-5`), `PEOPLEOPS_EFFORT`(기본 `medium`) —
+`.env` 또는 shell export 어느 쪽이든 인식됩니다.
+
+**호스팅 데모 (채용담당자 체험용)**: GitHub push 후
+[Streamlit Community Cloud](https://share.streamlit.io)에서 이 repo를 배포하고,
+앱 설정의 **Secrets**에 `ANTHROPIC_API_KEY = "sk-..."`를 등록하면 방문자는 키 없이
+URL만으로 전체 기능을 체험할 수 있습니다 (키는 서버 측 Secrets에만 존재).
+비용 보호를 위해 Anthropic Console에서 해당 워크스페이스에 월 지출 한도를 설정하는 것을 권장합니다.
 
 ### 데모 시나리오
 

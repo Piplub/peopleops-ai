@@ -6,6 +6,8 @@ AI는 Detect→Explain→Investigate→Draft까지, Review→Judge→Communicate
 """
 from __future__ import annotations
 
+import os
+
 import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
@@ -415,8 +417,20 @@ def render_followup_center():
 # 메인
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _load_hosted_secrets():
+    """Streamlit Cloud 배포 시 Secrets에 넣은 키를 환경변수로 반영한다.
+    (로컬에서 secrets.toml이 없으면 조용히 넘어간다. 키는 repo에 커밋하지 않는다.)"""
+    try:
+        for name in ("ANTHROPIC_API_KEY", "PEOPLEOPS_MODEL", "PEOPLEOPS_EFFORT"):
+            if not os.getenv(name) and name in st.secrets:
+                os.environ[name] = str(st.secrets[name])
+    except Exception:
+        pass
+
+
 def main():
     st.set_page_config(page_title="PeopleOps AI", page_icon="📊", layout="wide")
+    _load_hosted_secrets()
 
     if "nav_target" in st.session_state:
         st.session_state["screen"] = st.session_state.pop("nav_target")

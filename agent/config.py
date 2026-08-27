@@ -2,6 +2,13 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# 프로젝트 루트의 .env를 자동 로드 (gitignore 대상 — repo에 키를 커밋하지 않는다).
+# 이미 설정된 환경변수가 항상 우선한다 (override=False 기본).
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 DEFAULT_MODEL = "claude-sonnet-5"
 MAX_TOKENS = 8192
