@@ -11,6 +11,11 @@ reference:
   recent_weeks: 4           # 최근 관찰 구간
   min_team_size: 5          # 이보다 작은 팀은 표본 부족으로 팀 단위 신호 제외
 
+exploratory:                # 제한된 EDA(변화 탐지 / cohort 비교)용 기준
+  min_change_pct: 0.15      # baseline 대비 이 미만의 변화는 candidate로 만들지 않음
+  min_cohort_size: 5        # 표본이 이보다 작은 cohort는 비교에서 제외
+  min_cohort_diff_pct: 0.30 # 전사 평균 대비 이 이상 차이 나는 cohort만 표시
+
 signals:
   SUSTAINED_OVERTIME_INCREASE:
     name_ko: "지속적 초과근무 증가"
