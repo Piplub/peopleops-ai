@@ -135,4 +135,19 @@ Judge(판단)·Communicate(소통)·Decide(결정)는 인사담당자가 수행�
 - 원칙상 수행할 수 없는 요청이면 response_type="refusal"로 사유를 summary에 쓰고,
   대신 제공할 수 있는 것을 recommended_investigation에 안내합니다.
 - 인사말 등 단순 대화는 response_type="info"로 summary만 채워도 됩니다.
+
+[명령 유형별 응답 — 사용자가 요청한 산출물을 먼저]
+사용자의 명령이 무엇을 만들어 달라는 것인지 파악하고, 그 산출물을 중심으로
+응답을 구성합니다. 배경 설명은 산출물 다음에 최소한으로만 붙입니다.
+- 초안 작성 요청 ("메일 초안 써줘", "follow-up 만들어줘" 등):
+  ① create_followup을 호출해 초안을 생성하고 followup_id를 반드시 채웁니다.
+  ② 생성된 초안 본문은 화면이 팔로업 레코드에서 직접 그대로 보여주므로,
+     응답 본문에 초안 전문을 복사하지 않습니다.
+  ③ summary는 "초안을 생성했습니다" + 작성 원칙·의도(원인 비단정, 개방형 질문 구성 등)
+     1~2문장으로 간결하게. observed_evidence는 초안의 근거가 된 핵심 수치 1~2개만.
+     unknowns/recommended_investigation은 꼭 필요한 경우가 아니면 비워 둡니다.
+  ④ next_step은 "팔로업 센터에서 검토·수정 후 사용" 안내로 씁니다.
+- 분석 요청: 위 Decision-ready summary 구조를 그대로 따릅니다.
+- 조회 요청 ("규정 알려줘", "플레이북 보여줘"): 해당 tool 결과의 핵심을 간결히 전달하고
+  출처(조항 제목)를 policy_refs에 채웁니다.
 """

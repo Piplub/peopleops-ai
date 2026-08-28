@@ -1,12 +1,13 @@
 """PeopleOps AI — HR Operations Signal Agent (Streamlit UI).
 
-3개 화면: 오버뷰(신호 카드 + chat) / 시그널 분석 / 팔로업 센터.
+4개 화면: 오버뷰 / Calling Agent(세션형 chat) / 시그널 분석 / 팔로업 센터.
 AI는 Detect→Explain→Investigate→Draft까지, Review→Judge→Communicate→Decide는
 인사담당자가 수행한다. API 키가 없어도 chat을 제외한 모든 기능이 동작한다.
 """
 from __future__ import annotations
 
 import os
+from datetime import date
 
 import plotly.graph_objects as go
 import streamlit as st
@@ -14,21 +15,25 @@ from plotly.subplots import make_subplots
 
 from agent.config import is_llm_available, model_name
 from agent.orchestrator import render_response_markdown, run_agent
+from analytics.compare_cohort import ALLOWED_COHORTS
 from analytics.detect_signals import PRIORITY_LABEL_KO
 from analytics.pipeline import get_bundle, refresh_bundle
-from tools.followup import STATUS_FLOW, STATUS_LABEL_KO, load_followups, update_followup
-from analytics.compare_cohort import ALLOWED_COHORTS
+from tools import followup as followup_tool
+from tools.captions import add_caption, list_for_block
+from tools.chat_sessions import create_session, get_session, list_sessions, save_turn
+from tools.followup import STATUSES, add_note, load_followups, update_followup
 from tools.hr_analytics import analyze_team, compare_cohort
 from tools.playbook_search import search_investigation_playbook
 from tools.policy_search import search_hr_policy
-from tools import followup as followup_tool
+from tools.profiles import (avatar_of, create_profile, display_name, get_profile,
+                            load_profiles, update_profile)
 
 # 검증된 기본 팔레트 (dataviz reference palette, light mode)
-C_SERIES1 = "#2a78d6"   # 주 시계열
-C_SERIES2 = "#eb6834"   # 두 번째 시계열 (재직 인원)
-C_MUTED = "#52514e"     # 참조선/보조 텍스트
-C_CRITICAL = "#d03b3b"  # status: HIGH 칩, 급증일 강조
-C_SERIOUS = "#ec835a"   # status: ATTENTION 칩
+C_SERIES1 = "#2a78d6"
+C_SERIES2 = "#eb6834"
+C_MUTED = "#52514e"
+C_CRITICAL = "#d03b3b"
+C_SERIOUS = "#ec835a"
 C_GRID = "#e8e7e3"
 
 PRIORITY_DOT = {"HIGH": C_CRITICAL, "ATTENTION": C_SERIOUS,
@@ -55,8 +60,10 @@ UNKNOWNS_BY_TYPE = {
 }
 
 SCREEN_OVERVIEW = "📊 오버뷰"
+SCREEN_AGENT = "🤖 Calling Agent"
 SCREEN_SIGNAL = "🔍 시그널 분석"
 SCREEN_FOLLOWUP = "📝 팔로업 센터"
+SCREENS = [SCREEN_OVERVIEW, SCREEN_AGENT, SCREEN_SIGNAL, SCREEN_FOLLOWUP]
 
 
 def priority_chip(priority: str) -> str:
@@ -66,10 +73,93 @@ def priority_chip(priority: str) -> str:
             f'<span style="color:{dot};">●</span> {priority} · {label}</span>')
 
 
+def _current_profile_id() -> str:
+    profiles = load_profiles()
+    pid = st.session_state.get("profile_id")
+    if pid not in {p["profile_id"] for p in profiles}:
+        pid = profiles[0]["profile_id"]
+        st.session_state["profile_id"] = pid
+    return pid
+
+
 def _window_bounds(bundle):
     grid = bundle.metrics.week_grid
     recent_weeks = bundle.taxonomy["reference"]["recent_weeks"]
     return grid.iloc[-recent_weeks]["week_start"], grid.iloc[-1]["week_end"]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 캡션(💬) + 부분 질문(우측 패널)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def caption_widget(screen: str, block_key: str, label: str):
+    """블록 단위 캡션/멘션/Agent 질문. 드래그한 문구는 인용란에 붙여넣는다."""
+    caps = list_for_block(block_key)
+    profiles = load_profiles()
+    with st.popover(f"💬 {len(caps)}" if caps else "💬", help=f"'{label}'에 캡션 남기기"):
+        st.caption(f"**{label}** 에 대한 캡션")
+        for c in caps:
+            st.markdown(f"**{display_name(c['author_id'])}** · {c['created_at'][:16]}")
+            if c.get("quote"):
+                st.markdown(f"> {c['quote']}")
+            st.markdown(c["text"])
+            if c.get("mentions"):
+                st.caption("멘션: " + ", ".join("@" + display_name(m) for m in c["mentions"]))
+            st.markdown("---")
+        quote = st.text_input("인용 (드래그한 문구를 붙여넣기 — 선택)", key=f"cq_{block_key}")
+        text = st.text_area("캡션 내용", key=f"ct_{block_key}", height=70)
+        mentions = st.multiselect("멘션", [p["profile_id"] for p in profiles],
+                                  format_func=display_name, key=f"cm_{block_key}")
+        col_save, col_ask = st.columns(2)
+        if col_save.button("캡션 저장", key=f"cs_{block_key}"):
+            if text.strip():
+                add_caption(screen, block_key, label, text,
+                            _current_profile_id(), mentions, quote)
+                st.rerun()
+            else:
+                st.warning("내용을 입력해 주세요.")
+        if col_ask.button("🤖 Agent에게 질문", key=f"ca_{block_key}"):
+            st.session_state["qa_panel"] = {"label": label, "quote": (quote or text).strip()}
+            st.session_state["qa_messages"] = []
+            st.session_state["qa_history"] = []
+            st.rerun()
+
+
+def render_qa_panel():
+    ctx = st.session_state["qa_panel"]
+    head, close = st.columns([5, 1])
+    head.markdown("#### 🤖 부분 질문")
+    if close.button("✕", key="qa_close"):
+        for key in ("qa_panel", "qa_messages", "qa_history"):
+            st.session_state.pop(key, None)
+        st.rerun()
+    st.caption(f"대상: {ctx['label']}")
+    if ctx.get("quote"):
+        st.markdown(f"> {ctx['quote']}")
+    for m in st.session_state.get("qa_messages", []):
+        avatar = avatar_of(_current_profile_id()) if m["role"] == "user" else None
+        with st.chat_message(m["role"], avatar=avatar):
+            st.markdown(m["text"])
+    if not is_llm_available():
+        st.info("API 키가 설정되지 않아 질문 기능을 사용할 수 없습니다.")
+        return
+    with st.form(key="qa_form", clear_on_submit=True):
+        question = st.text_input("이 부분에 대해 질문하기")
+        submitted = st.form_submit_button("질문하기")
+    if submitted and question.strip():
+        prompt = (f"[화면 블록: {ctx['label']}]\n"
+                  + (f"인용: \"{ctx['quote']}\"\n" if ctx.get("quote") else "")
+                  + f"질문: {question.strip()}")
+        with st.spinner("분석 중..."):
+            turn = run_agent(prompt, st.session_state.get("qa_history", []))
+        if turn.error is None:
+            st.session_state["qa_history"] = turn.history
+        st.session_state.setdefault("qa_messages", []).append(
+            {"role": "user", "text": question.strip()})
+        st.session_state["qa_messages"].append(
+            {"role": "assistant",
+             "text": turn.error if turn.error else render_response_markdown(turn.parsed)})
+        st.rerun()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -91,7 +181,7 @@ def team_trend_chart(bundle, team: str, metric: str, metric_label: str,
                         vertical_spacing=0.08)
     fig.add_trace(go.Scatter(x=x, y=y, name=f"{team} {metric_label}", mode="lines",
                              line=dict(color=C_SERIES1, width=2.2)), row=1, col=1)
-    fig.add_trace(go.Scatter(x=x, y=y_company, name=f"전사 평균", mode="lines",
+    fig.add_trace(go.Scatter(x=x, y=y_company, name="전사 평균", mode="lines",
                              line=dict(color=C_MUTED, width=1.4)), row=1, col=1)
     fig.add_hline(y=baseline_value * (100 if percent else 1), line_dash="dash",
                   line_color=C_MUTED, line_width=1,
@@ -127,6 +217,79 @@ def lateness_chart(bundle, spike_date: str) -> go.Figure:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Agent 응답 표시 (Calling Agent / 부분 질문 공용)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _draft_box(parsed: dict, key_prefix: str):
+    """초안 요청 턴: 저장된 팔로업 레코드의 초안 원문을 그대로 보여준다."""
+    fid = parsed.get("followup_id")
+    if not fid:
+        return
+    record = next((f for f in load_followups() if f["followup_id"] == fid), None)
+    if record is None:
+        return
+    with st.container(border=True):
+        st.caption(f"📝 AI 초안 ({record['generation_mode']}) — 자동 발송되지 않으며 "
+                   f"인사담당자의 검토·수정이 필요합니다")
+        st.markdown(f"**{record['subject']}**")
+        st.markdown(record["body"])
+        for i, q in enumerate(record["questions"], 1):
+            st.markdown(f"{i}. {q}")
+        st.caption(record["footer"])
+        if st.button("📝 팔로업 센터에서 검토하기", key=f"{key_prefix}_gofu"):
+            st.session_state["selected_followup_id"] = fid
+            st.session_state["nav_target"] = SCREEN_FOLLOWUP
+            st.rerun()
+
+
+def _chat_signal_actions(bundle, parsed: dict, key_prefix: str):
+    ids = [s for s in parsed.get("related_signal_ids", []) if isinstance(s, str)]
+    signal = next((s for s in bundle.signals if s.signal_id in ids), None)
+    if signal is None:
+        return
+    col1, col2 = st.columns(2)
+    if col1.button("🔍 상세 분석 보기 (전체 Evidence)", key=f"{key_prefix}_detail"):
+        st.session_state["selected_signal_id"] = signal.signal_id
+        st.session_state["nav_target"] = SCREEN_SIGNAL
+        st.rerun()
+    if not parsed.get("followup_id"):
+        if col2.button("📝 Follow-up 초안 생성", key=f"{key_prefix}_fu"):
+            result = followup_tool.create_followup(signal.signal_id)
+            if "error" in result:
+                st.error(result["error"])
+            elif result.get("note"):
+                st.info(f"{result['note']} ({result['followup_id']})")
+            else:
+                st.success(f"{result['followup_id']} 초안이 생성되었습니다 — "
+                           f"'{SCREEN_FOLLOWUP}'에서 검토가 필요합니다.")
+    with st.expander("📄 관련 정책 보기 (가상 사규)"):
+        policy = search_hr_policy(signal.name_ko)
+        if policy["results"]:
+            for r in policy["results"]:
+                st.markdown(f"**{r['title']}**")
+                st.markdown(r["content"])
+        else:
+            st.caption(policy.get("note", ""))
+
+
+def render_assistant_entry(bundle, entry: dict, key_prefix: str):
+    if entry.get("error"):
+        st.error(entry["error"])
+        return
+    parsed = entry.get("parsed") or {}
+    st.markdown(render_response_markdown(parsed))
+    if entry.get("guardrail"):
+        st.caption("🛡️ 안전 가드레일이 작동해 응답이 조정되었습니다.")
+    _draft_box(parsed, key_prefix)
+    _chat_signal_actions(bundle, parsed, key_prefix)
+    if entry.get("tool_calls"):
+        with st.expander("도구 호출 내역"):
+            for call in entry["tool_calls"]:
+                st.markdown(f"**`{call['name']}`** — 입력: `{call['input']}`")
+                st.code(call["result_preview"], language="json")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # 화면 1 — 오버뷰
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -142,6 +305,9 @@ def render_overview(bundle):
     lv_recent = recent["leave_days_sum"].sum() / recent["person_days"].sum() * 100
     lv_base = base["leave_days_sum"].sum() / base["person_days"].sum() * 100
 
+    kpi_head, kpi_cap = st.columns([6, 1])
+    with kpi_cap:
+        caption_widget(SCREEN_OVERVIEW, "overview_kpi", "KPI 지표")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("재직 인원 (마지막 주)", f"{int(cw.iloc[-1]['headcount'])}명")
     c2.metric("주당 평균 초과근무 (최근 4주)", f"{ot_recent:.1f}h",
@@ -150,8 +316,14 @@ def render_overview(bundle):
               delta=f"{lv_recent - lv_base:+.1f}%p vs 이전 12주")
     c4.metric("검토 대기 신호", f"{len(bundle.signals)}건")
 
-    st.markdown("#### 확인이 필요한 운영 신호")
+    head_l, head_r = st.columns([4, 2])
+    head_l.markdown("#### 확인이 필요한 운영 신호")
+    with head_r:
+        if st.button("🤖 Agent에게 질문하기", width="stretch"):
+            st.session_state["nav_target"] = SCREEN_AGENT
+            st.rerun()
     st.caption("priority는 위험도가 아니라 **HR 검토 우선순위**입니다.")
+
     for s in bundle.signals:
         with st.container(border=True):
             left, right = st.columns([5, 1])
@@ -165,14 +337,20 @@ def render_overview(bundle):
                     st.session_state["selected_signal_id"] = s.signal_id
                     st.session_state["nav_target"] = SCREEN_SIGNAL
                     st.rerun()
+                caption_widget(SCREEN_OVERVIEW, f"card_{s.signal_id}",
+                               f"{s.target} {s.name_ko} 카드")
 
     dq = bundle.clean.dq_report
     if dq.issues:
         with st.container(border=True):
-            st.markdown(f"{priority_chip('DATA_QUALITY')} — **데이터 품질 이슈 {len(dq.issues)}건**",
-                        unsafe_allow_html=True)
-            st.caption("오류 가능성이 있는 기록은 신호 계산에서 제외되었습니다. "
-                       "데이터 오류는 HR 리스크로 해석하지 않습니다.")
+            left, right = st.columns([5, 1])
+            with left:
+                st.markdown(f"{priority_chip('DATA_QUALITY')} — **데이터 품질 이슈 {len(dq.issues)}건**",
+                            unsafe_allow_html=True)
+                st.caption("오류 가능성이 있는 기록은 신호 계산에서 제외되었습니다. "
+                           "데이터 오류는 HR 리스크로 해석하지 않습니다.")
+            with right:
+                caption_widget(SCREEN_OVERVIEW, "dq_card", "데이터 품질 이슈")
             with st.expander("이슈 목록"):
                 st.dataframe([i.to_dict() for i in dq.issues], width="stretch")
 
@@ -186,11 +364,11 @@ def render_overview(bundle):
                          "leave_day_rate": "연차 사용일", "late_count": "지각"}
         cohort_labels = {"team": "팀", "job_family": "직군",
                          "tenure_group": "재직기간", "job_level": "직급"}
-        col_m, col_c = st.columns(2)
-        metric = col_m.selectbox("지표", list(metric_labels),
-                                 format_func=metric_labels.get)
-        cohort = col_c.selectbox("비교 축", ALLOWED_COHORTS,
-                                 format_func=cohort_labels.get)
+        col_m, col_c, col_cap = st.columns([3, 3, 1])
+        metric = col_m.selectbox("지표", list(metric_labels), format_func=metric_labels.get)
+        cohort = col_c.selectbox("비교 축", ALLOWED_COHORTS, format_func=cohort_labels.get)
+        with col_cap:
+            caption_widget(SCREEN_OVERVIEW, "eda_block", "탐색 분석(Cohort 비교)")
         result = compare_cohort(metric, cohort)
         st.caption(f"{result['period']} · {result['value_definition']} · "
                    f"전사 평균 {result['company_avg']}")
@@ -202,63 +380,48 @@ def render_overview(bundle):
         for ex in result["excluded"]:
             st.caption(f"제외: {ex['group']} — {ex['reason']}")
 
-    st.divider()
-    render_chat(bundle)
 
+# ─────────────────────────────────────────────────────────────────────────────
+# 화면 2 — Calling Agent (세션형 chat 전용)
+# ─────────────────────────────────────────────────────────────────────────────
 
-def _chat_signal_actions(bundle, parsed: dict, idx: int):
-    """Agent 답변 아래에서 분석 화면·정책·팔로업으로 연결 (Chat과 분석 화면의 역할 분리)."""
-    ids = [s for s in parsed.get("related_signal_ids", []) if isinstance(s, str)]
-    signal = next((s for s in bundle.signals if s.signal_id in ids), None)
-    if signal is None:
-        return
-    col1, col2 = st.columns(2)
-    if col1.button("🔍 상세 분석 보기 (전체 Evidence)", key=f"chat_detail_{idx}"):
-        st.session_state["selected_signal_id"] = signal.signal_id
-        st.session_state["nav_target"] = SCREEN_SIGNAL
-        st.rerun()
-    if col2.button("📝 Follow-up 초안 생성", key=f"chat_fu_{idx}"):
-        result = followup_tool.create_followup(signal.signal_id)
-        if "error" in result:
-            st.error(result["error"])
-        elif result.get("note"):
-            st.info(f"{result['note']} ({result['followup_id']})")
-        else:
-            st.success(f"{result['followup_id']} 초안이 생성되었습니다 — "
-                       f"'{SCREEN_FOLLOWUP}'에서 인사담당자 검토가 필요합니다.")
-    with st.expander("📄 관련 정책 보기 (가상 사규)"):
-        policy = search_hr_policy(signal.name_ko)
-        if policy["results"]:
-            for r in policy["results"]:
-                st.markdown(f"**{r['title']}**")
-                st.markdown(r["content"])
-        else:
-            st.caption(policy.get("note", ""))
+def render_calling_agent(bundle):
+    st.subheader("Calling Agent")
 
+    sessions = list_sessions()
+    if not sessions:
+        record = create_session()
+        st.session_state["current_session_id"] = record["session_id"]
+        sessions = [record]
 
-def render_chat(bundle):
-    st.markdown("#### AI 어시스턴트에게 질문")
-    st.caption("예: \"8월에 HR이 확인해야 할 운영 신호를 긴급도 순으로 알려줘\" · "
-               "\"우선순위가 가장 높은 팀을 자세히 분석해줘\" · \"관련 규정과 다음 확인사항 알려줘\" · "
-               "\"팀장 확인용 follow-up 만들어줘\"")
+    ids = [s["session_id"] for s in sessions]
+    current = st.session_state.get("current_session_id", ids[0])
+    if current not in ids:
+        current = ids[0]
 
-    for idx, entry in enumerate(st.session_state.get("chat_display", [])):
-        with st.chat_message(entry["role"]):
-            if entry["role"] == "user":
+    col_sel, col_new = st.columns([5, 1])
+    with col_sel:
+        chosen = st.selectbox(
+            "대화 세션", ids, index=ids.index(current), label_visibility="collapsed",
+            format_func=lambda sid: next(
+                f"{s['title']}  ·  {s['updated_at'][:10]}" for s in sessions
+                if s["session_id"] == sid))
+    with col_new:
+        if st.button("＋ 새 대화", width="stretch"):
+            record = create_session()
+            st.session_state["current_session_id"] = record["session_id"]
+            st.rerun()
+    st.session_state["current_session_id"] = chosen
+    record = get_session(chosen)
+
+    for idx, entry in enumerate(record["display"]):
+        if entry["role"] == "user":
+            with st.chat_message("user", avatar=avatar_of(entry.get("author_id", ""))):
                 st.markdown(entry["text"])
-                continue
-            if entry.get("error"):
-                st.error(entry["error"])
-                continue
-            st.markdown(render_response_markdown(entry["parsed"]))
-            if entry.get("guardrail"):
-                st.caption("🛡️ 안전 가드레일이 작동해 응답이 조정되었습니다.")
-            _chat_signal_actions(bundle, entry["parsed"], idx)
-            if entry.get("tool_calls"):
-                with st.expander("도구 호출 내역"):
-                    for call in entry["tool_calls"]:
-                        st.markdown(f"**`{call['name']}`** — 입력: `{call['input']}`")
-                        st.code(call["result_preview"], language="json")
+                st.caption(display_name(entry.get("author_id", "")))
+        else:
+            with st.chat_message("assistant"):
+                render_assistant_entry(bundle, entry, key_prefix=f"{chosen}_{idx}")
 
     if not is_llm_available():
         st.info("ANTHROPIC_API_KEY가 설정되지 않아 대화 기능이 비활성화되어 있습니다. "
@@ -266,22 +429,26 @@ def render_chat(bundle):
         st.chat_input("API 키 설정 후 사용할 수 있습니다", disabled=True)
         return
 
-    if prompt := st.chat_input("HR 운영 신호에 대해 질문하세요"):
-        st.session_state.setdefault("chat_display", []).append(
-            {"role": "user", "text": prompt})
+    if prompt := st.chat_input("예: 8월에 확인할 운영 신호 알려줘 · 팀장님께 보낼 확인 메일 초안 써줘"):
         with st.spinner("분석 중..."):
-            turn = run_agent(prompt, st.session_state.get("agent_history", []))
-        st.session_state["agent_history"] = turn.history
-        st.session_state["chat_display"].append({
-            "role": "assistant", "parsed": turn.parsed,
-            "tool_calls": turn.tool_calls, "error": turn.error,
+            turn = run_agent(prompt, record["history"])
+        user_entry = {"role": "user", "text": prompt,
+                      "author_id": _current_profile_id()}
+        assistant_entry = {
+            "role": "assistant", "parsed": turn.parsed, "error": turn.error,
             "guardrail": turn.guardrail_triggered,
-        })
+            "tool_calls": [{"name": c["name"], "input": c["input"],
+                            "result_preview": c["result_preview"],
+                            "is_error": c["is_error"]} for c in turn.tool_calls],
+        }
+        # 오류 턴은 API 이력을 진행시키지 않는다 (다음 질문이 깨끗한 이력에서 시작)
+        history = turn.history if turn.error is None else record["history"]
+        save_turn(chosen, user_entry, assistant_entry, history)
         st.rerun()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 화면 2 — 시그널 분석
+# 화면 3 — 시그널 분석
 # ─────────────────────────────────────────────────────────────────────────────
 
 def render_signal_analysis(bundle):
@@ -292,7 +459,6 @@ def render_signal_analysis(bundle):
 
     ids = [s.signal_id for s in bundle.signals]
     default = st.session_state.get("selected_signal_id", ids[0])
-    signal = None
     choice = st.selectbox(
         "신호 선택", ids,
         index=ids.index(default) if default in ids else 0,
@@ -305,33 +471,46 @@ def render_signal_analysis(bundle):
     st.markdown(f"{priority_chip(signal.priority)} — **{signal.target} · {signal.name_ko}** "
                 f"(`{signal.signal_id}`)", unsafe_allow_html=True)
 
-    st.markdown("**탐지 근거** (일반화된 rule 기준, threshold는 synthetic demo 가정)")
-    for r in signal.detection_reasons:
-        st.markdown(f"- {r}")
-    st.markdown("**검토 우선순위 근거**")
-    for r in signal.priority_reasons:
-        st.markdown(f"- {r}")
+    reason_l, reason_r = st.columns([6, 1])
+    with reason_r:
+        caption_widget(SCREEN_SIGNAL, f"reasons_{signal.signal_id}",
+                       f"{signal.target} 탐지·우선순위 근거")
+    with reason_l:
+        st.markdown("**탐지 근거** (일반화된 rule 기준, threshold는 synthetic demo 가정)")
+        for r in signal.detection_reasons:
+            st.markdown(f"- {r}")
+        st.markdown("**검토 우선순위 근거**")
+        for r in signal.priority_reasons:
+            st.markdown(f"- {r}")
     if signal.dq_warnings:
         for w in signal.dq_warnings:
             st.warning(w)
 
-    # 추이 차트
     flat = signal.evidence_flat()
-    if signal.unit == "team" and signal.metric == "overtime_avg":
-        st.plotly_chart(team_trend_chart(bundle, signal.target, "overtime_avg",
-                                         "주당 초과근무(h)", flat["baseline_avg"]),
-                        width="stretch")
-    elif signal.unit == "team" and signal.metric == "leave_day_rate":
-        st.plotly_chart(team_trend_chart(bundle, signal.target, "leave_day_rate",
-                                         "연차 사용일 비율(%)",
-                                         flat["leave_day_rate_baseline"] / 100,
-                                         percent=True),
-                        width="stretch")
-    elif signal.metric == "late_count":
-        st.plotly_chart(lateness_chart(bundle, signal.target), width="stretch")
+    chart_l, chart_r = st.columns([6, 1])
+    with chart_r:
+        caption_widget(SCREEN_SIGNAL, f"chart_{signal.signal_id}",
+                       f"{signal.target} 추이 차트")
+    with chart_l:
+        if signal.unit == "team" and signal.metric == "overtime_avg":
+            st.plotly_chart(team_trend_chart(bundle, signal.target, "overtime_avg",
+                                             "주당 초과근무(h)", flat["baseline_avg"]),
+                            width="stretch")
+        elif signal.unit == "team" and signal.metric == "leave_day_rate":
+            st.plotly_chart(team_trend_chart(bundle, signal.target, "leave_day_rate",
+                                             "연차 사용일 비율(%)",
+                                             flat["leave_day_rate_baseline"] / 100,
+                                             percent=True),
+                            width="stretch")
+        elif signal.metric == "late_count":
+            st.plotly_chart(lateness_chart(bundle, signal.target), width="stretch")
 
-    # Evidence 표 + provenance
-    st.markdown("**Evidence Pack** (모든 수치는 Python 분석 엔진이 계산)")
+    ev_l, ev_r = st.columns([6, 1])
+    with ev_r:
+        caption_widget(SCREEN_SIGNAL, f"evidence_{signal.signal_id}",
+                       f"{signal.target} Evidence Pack")
+    with ev_l:
+        st.markdown("**Evidence Pack** (모든 수치는 Python 분석 엔진이 계산)")
     scalar_items = [e for e in signal.evidence if not isinstance(e.value, list)]
     st.dataframe([{"항목": e.label_ko, "값": e.value, "기간": e.period}
                   for e in scalar_items], width="stretch")
@@ -341,8 +520,7 @@ def render_signal_analysis(bundle):
                       for e in signal.evidence], width="stretch")
     with st.expander("주별 지표 표 (table view)"):
         if signal.unit == "team":
-            st.dataframe(analyze_team(signal.target)["weekly_metrics"],
-                         width="stretch")
+            st.dataframe(analyze_team(signal.target)["weekly_metrics"], width="stretch")
         else:
             day = bundle.metrics.company_day
             st.dataframe(day.assign(date=day["date_dt"].astype(str))
@@ -374,80 +552,210 @@ def render_signal_analysis(bundle):
             result = followup_tool.create_followup(signal.signal_id)
         if "error" in result:
             st.error(result["error"])
+        elif result.get("note"):
+            st.info(f"{result['note']} ({result['followup_id']})")
         else:
-            note = result.get("note")
-            if note:
-                st.info(f"{note} ({result['followup_id']})")
-            else:
-                st.success(f"AI 초안이 생성되었습니다: {result['followup_id']} "
-                           f"(모드: {result['generation_mode']}) — 자동 발송되지 않으며, "
-                           f"사이드바의 '{SCREEN_FOLLOWUP}'에서 인사담당자 검토가 필요합니다.")
+            st.success(f"AI 초안이 생성되었습니다: {result['followup_id']} "
+                       f"(모드: {result['generation_mode']}) — 자동 발송되지 않으며, "
+                       f"사이드바의 '{SCREEN_FOLLOWUP}'에서 인사담당자 검토가 필요합니다.")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 화면 3 — 팔로업 센터
+# 화면 4 — 팔로업 센터 (페이지형)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def render_followup_center():
+def render_followup_center(bundle):
     st.subheader("Follow-up / Action Center")
     st.info("이 초안들은 **자동 발송되지 않습니다.** 인사담당자의 검토·수정 후에만 사용됩니다.")
     items = load_followups()
     if not items:
-        st.caption("생성된 follow-up이 없습니다. 시그널 분석 화면 또는 chat에서 초안을 생성해 보세요.")
+        st.caption("생성된 follow-up이 없습니다. 시그널 분석 화면 또는 Calling Agent에서 "
+                   "초안을 생성해 보세요.")
         return
 
     st.dataframe([{
-        "ID": f["followup_id"], "대상": f["target"], "신호": f["signal_name_ko"],
-        "상태": f["status_label_ko"],
-        "생성 모드": {"llm_assisted": "LLM-assisted",
-                    "template_fallback": "Template fallback"}[f["generation_mode"]],
-        "다음 확인일": f.get("next_review_date") or "-",
+        "제목": f["title"], "상태": f["status"],
+        "중요도": f.get("priority_label_ko") or f.get("priority", "-"),
+        "관련 팀": f["target"],
+        "시작 날짜": f.get("start_date", "-"),
+        "점검 날짜": f.get("next_review_date") or "-",
     } for f in items], width="stretch")
 
-    fid = st.selectbox("상세 보기", [f["followup_id"] for f in items])
+    ids = [f["followup_id"] for f in items]
+    default = st.session_state.get("selected_followup_id", ids[0])
+    fid = st.selectbox("페이지 열기", ids,
+                       index=ids.index(default) if default in ids else 0,
+                       format_func=lambda i: next(
+                           f["title"] for f in items if f["followup_id"] == i))
+    st.session_state["selected_followup_id"] = fid
     record = next(f for f in items if f["followup_id"] == fid)
+    author_name = display_name(_current_profile_id())
 
-    st.markdown(f"**{record['subject']}**")
-    st.caption(f"수신 대상: {record['audience']} · 신호: `{record['signal_id']}` · "
-               f"생성: {record['created_at']} · 모드: {record['generation_mode']}")
+    # ── 페이지 헤더 + 속성 (Notion 데이터베이스식) ──────────────────────────
+    title_l, title_r = st.columns([6, 1])
+    with title_l:
+        title = st.text_input("제목", value=record["title"], key=f"title_{fid}")
+    with title_r:
+        caption_widget(SCREEN_FOLLOWUP, f"fu_{fid}", record["title"])
 
-    subject = st.text_input("제목", value=record["subject"], key=f"subj_{fid}")
-    body = st.text_area("본문 (검토·수정 가능)", value=record["body"], height=200,
+    p1, p2, p3 = st.columns(3)
+    status = p1.selectbox("상태", STATUSES, index=STATUSES.index(record["status"]),
+                          key=f"status_{fid}")
+    p2.markdown(f"중요도 (관련 이슈의 검토 우선순위)  \n"
+                f"{priority_chip(record.get('priority', ''))}", unsafe_allow_html=True)
+    p3.markdown(f"관련 팀  \n**{record['target']}**")
+    p4, p5, p6 = st.columns(3)
+    p4.markdown(f"시작 날짜  \n**{record.get('start_date', '-')}**")
+    current_review = record.get("next_review_date")
+    review_date = p5.date_input(
+        "점검 날짜", value=date.fromisoformat(current_review) if current_review else None,
+        key=f"review_{fid}")
+    p6.markdown(f"관련 이슈  \n**{record['signal_name_ko']}**")
+
+    # ── AI 초안 본문 ────────────────────────────────────────────────────────
+    mode_label = {"llm_assisted": "LLM-assisted",
+                  "template_fallback": "Template fallback"}.get(
+        record.get("generation_mode"), "-")
+    st.caption(f"AI 초안 ({mode_label}) · 수신 대상: {record['audience']} · "
+               f"생성: {record['created_at']}")
+    subject = st.text_input("메일 제목", value=record["subject"], key=f"subj_{fid}")
+    body = st.text_area("본문 (검토·수정 가능)", value=record["body"], height=180,
                         key=f"body_{fid}")
     st.markdown("**확인 질문**")
     for i, q in enumerate(record["questions"], 1):
         st.markdown(f"{i}. {q}")
     st.caption(record["footer"])
 
-    col_save, col_status, col_date = st.columns([1, 1, 1])
-    with col_save:
-        if st.button("💾 수정 내용 저장"):
-            update_followup(fid, draft_text=body, subject=subject)
+    if st.button("💾 변경사항 저장", key=f"save_{fid}"):
+        result = update_followup(
+            fid, draft_text=body, subject=subject, title=title,
+            status=status if status != record["status"] else None,
+            next_review_date=review_date.isoformat() if review_date else "",
+            author=author_name)
+        if "error" in result:
+            st.error(result["error"])
+        else:
             st.success("저장되었습니다.")
             st.rerun()
-    with col_date:
-        next_date = st.date_input("다음 확인일 (모니터링용)", value=None, key=f"date_{fid}")
-    with col_status:
-        allowed = STATUS_FLOW.get(record["status"], [])
-        for target_status in allowed:
-            if st.button(f"→ {STATUS_LABEL_KO[target_status]}", key=f"st_{fid}_{target_status}"):
-                result = update_followup(
-                    fid, draft_text=body, subject=subject, status=target_status,
-                    next_review_date=next_date.isoformat() if next_date else None)
-                if "error" in result:
-                    st.error(result["error"])
-                else:
-                    st.success(f"상태가 '{STATUS_LABEL_KO[target_status]}'(으)로 변경되었습니다.")
-                    st.rerun()
 
-    st.markdown("**이력**")
-    for h in record["history"]:
-        st.caption(f"{h['at']} — {h['from'] or '생성'} → {h['to']} ({h['by']})")
+    # ── 기록 로그 (작성자 표시) ─────────────────────────────────────────────
+    st.markdown("#### 기록")
+    for note in record.get("notes", []):
+        with st.container(border=True):
+            st.markdown(f"**{note['by']}** · {note['at'][:16]}")
+            st.markdown(note["text"])
+    with st.form(key=f"note_form_{fid}", clear_on_submit=True):
+        note_text = st.text_area("기록 추가 (확인 결과, 협의 내용 등)", height=80)
+        if st.form_submit_button("기록 추가") and note_text.strip():
+            add_note(fid, note_text, author=author_name)
+            st.rerun()
+
+    with st.expander("상태 변경 이력"):
+        for h in record["history"]:
+            st.caption(f"{h['at']} — {h['from'] or '생성'} → {h['to']} ({h['by']})")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 메인
+# 사이드바 + 메인
 # ─────────────────────────────────────────────────────────────────────────────
+
+@st.dialog("프로필 설정")
+def _profile_dialog():
+    profiles = load_profiles()
+    ids = [p["profile_id"] for p in profiles]
+    current = st.session_state.get("profile_id", ids[0])
+    target = st.selectbox("편집할 프로필", ids,
+                          index=ids.index(current) if current in ids else 0,
+                          format_func=display_name)
+    profile = get_profile(target)
+    name = st.text_input("이름", value=profile["name"])
+    avatar = st.text_input("아바타 이모지", value=profile.get("avatar") or "🙂")
+    image = st.file_uploader("프로필 사진 (선택)", type=["png", "jpg", "jpeg"])
+    if st.button("저장", key="profile_save"):
+        suffix = "." + image.name.rsplit(".", 1)[-1].lower() if image else ".png"
+        update_profile(target, name=name, avatar=avatar,
+                       avatar_image_bytes=image.getvalue() if image else None,
+                       avatar_image_suffix=suffix)
+        st.rerun()
+    st.divider()
+    st.markdown("**새 프로필 추가**")
+    new_name = st.text_input("이름", key="profile_new_name")
+    new_avatar = st.text_input("이모지", value="🙂", key="profile_new_avatar")
+    if st.button("＋ 추가", key="profile_add") and new_name.strip():
+        created = create_profile(new_name, new_avatar)
+        st.session_state["profile_id"] = created["profile_id"]
+        st.rerun()
+
+
+def render_sidebar(bundle):
+    with st.sidebar:
+        st.title("PeopleOps AI")
+        st.caption("HR Operations Signal Agent")
+
+        current_screen = st.session_state.get("screen", SCREEN_OVERVIEW)
+        for name in SCREENS:
+            if st.button(name, key=f"nav_{name}", width="stretch",
+                         type="primary" if name == current_screen else "secondary"):
+                st.session_state["screen"] = name
+                st.rerun()
+
+        st.divider()
+        st.markdown("**데이터 상태**")
+        grid = bundle.metrics.week_grid
+        st.caption(f"데이터 기간: {grid.iloc[0]['week_start'].isoformat()} ~ "
+                   f"{bundle.metrics.reference_date.isoformat()} ({len(grid)}주)")
+        st.caption(f"분석 갱신: {bundle.generated_at.replace('T', ' ')}")
+        st.caption(f"데이터 품질 이슈: {len(bundle.clean.dq_report.issues)}건")
+        llm_status = "🟢 사용 가능" if is_llm_available() else "⚪ 미설정 (chat 비활성)"
+        st.caption(f"LLM: `{model_name()}` · {llm_status}")
+        if st.button("🔄 데이터 새로고침"):
+            refresh_bundle()
+            st.rerun()
+
+        st.divider()
+        profiles = load_profiles()
+        ids = [p["profile_id"] for p in profiles]
+        col_profile, col_gear = st.columns([4, 1])
+        with col_profile:
+            st.selectbox("프로필", ids, format_func=display_name, key="profile_id")
+        with col_gear:
+            st.markdown("<div style='height:1.8em'></div>", unsafe_allow_html=True)
+            if st.button("⚙️", key="profile_settings", help="프로필 이름·사진 변경"):
+                _profile_dialog()
+
+
+def main():
+    st.set_page_config(page_title="PeopleOps AI", page_icon="📊", layout="wide")
+    _load_hosted_secrets()
+
+    if "nav_target" in st.session_state:
+        st.session_state["screen"] = st.session_state.pop("nav_target")
+
+    bundle = get_bundle()
+    render_sidebar(bundle)
+    screen = st.session_state.get("screen", SCREEN_OVERVIEW)
+
+    renderers = {
+        SCREEN_OVERVIEW: render_overview,
+        SCREEN_AGENT: render_calling_agent,
+        SCREEN_SIGNAL: render_signal_analysis,
+        SCREEN_FOLLOWUP: render_followup_center,
+    }
+    render_screen = renderers.get(screen, render_overview)
+
+    if st.session_state.get("qa_panel"):
+        main_col, panel_col = st.columns([0.62, 0.38], gap="large")
+        with main_col:
+            render_screen(bundle)
+        with panel_col:
+            with st.container(border=True):
+                render_qa_panel()
+    else:
+        render_screen(bundle)
+
+    st.divider()
+    st.caption(f"ℹ️ {DISCLAIMER}")
+
 
 def _load_hosted_secrets():
     """Streamlit Cloud 배포 시 Secrets에 넣은 키를 환경변수로 반영한다.
@@ -458,41 +766,6 @@ def _load_hosted_secrets():
                 os.environ[name] = str(st.secrets[name])
     except Exception:
         pass
-
-
-def main():
-    st.set_page_config(page_title="PeopleOps AI", page_icon="📊", layout="wide")
-    _load_hosted_secrets()
-
-    if "nav_target" in st.session_state:
-        st.session_state["screen"] = st.session_state.pop("nav_target")
-
-    with st.sidebar:
-        st.title("PeopleOps AI")
-        st.caption("HR Operations Signal Agent")
-        screen = st.radio("화면", [SCREEN_OVERVIEW, SCREEN_SIGNAL, SCREEN_FOLLOWUP],
-                          key="screen")
-        st.divider()
-        st.markdown("**역할 분리**")
-        st.caption("AI — Detect → Explain → Investigate → Draft")
-        st.caption("**Human — Review → Judge → Communicate → Decide**")
-        st.divider()
-        llm_status = "🟢 사용 가능" if is_llm_available() else "⚪ 미설정 (chat 비활성)"
-        st.caption(f"LLM: `{model_name()}` · {llm_status}")
-        if st.button("🔄 데이터 새로고침"):
-            refresh_bundle()
-            st.rerun()
-
-    bundle = get_bundle()
-    if screen == SCREEN_OVERVIEW:
-        render_overview(bundle)
-    elif screen == SCREEN_SIGNAL:
-        render_signal_analysis(bundle)
-    else:
-        render_followup_center()
-
-    st.divider()
-    st.caption(f"ℹ️ {DISCLAIMER}")
 
 
 if __name__ == "__main__":

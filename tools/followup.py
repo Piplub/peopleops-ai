@@ -29,18 +29,14 @@ ROOT = Path(__file__).resolve().parents[1]
 FOLLOWUPS_PATH = ROOT / "data" / "followups.json"
 TEMPLATES_PATH = ROOT / "rules" / "action_templates.yaml"
 
-STATUS_FLOW = {
-    "AI_DRAFT": ["REVIEWED"],
-    "REVIEWED": ["MONITORING", "CLOSED"],
-    "MONITORING": ["CLOSED"],
-    "CLOSED": [],
-}
-STATUS_LABEL_KO = {
-    "AI_DRAFT": "AI 초안 (인사담당자 검토 필요)",
-    "REVIEWED": "검토 완료",
-    "MONITORING": "모니터링 중",
-    "CLOSED": "종결",
-}
+# 상태는 Notion 데이터베이스처럼 자유 전환. AI 초안 검토 필요 여부는
+# 상태와 별개로 draft 배너(footer)와 generation_mode로 항상 표시된다.
+STATUSES = ["진행 전", "진행 중", "완료", "보류"]
+DEFAULT_STATUS = "진행 전"
+
+# 구버전 레코드(단계형 라이프사이클) 호환용 상태 매핑
+_LEGACY_STATUS_MAP = {"AI_DRAFT": "진행 전", "REVIEWED": "진행 중",
+                      "MONITORING": "진행 중", "CLOSED": "완료"}
 
 DRAFT_SCHEMA = {
     "type": "json_schema",
@@ -57,11 +53,25 @@ DRAFT_SCHEMA = {
 }
 
 
+def _migrate(record: dict) -> dict:
+    """구버전 레코드에 새 속성(제목·중요도·기록 로그 등)을 보충한다."""
+    if record.get("status") in _LEGACY_STATUS_MAP:
+        record["status"] = _LEGACY_STATUS_MAP[record["status"]]
+    record.setdefault("status", DEFAULT_STATUS)
+    record.setdefault("title", f"{record.get('target', '')} {record.get('signal_name_ko', '')}".strip())
+    record.setdefault("priority", "")
+    record.setdefault("priority_label_ko", "")
+    record.setdefault("start_date", (record.get("created_at") or "")[:10])
+    record.setdefault("notes", [])
+    record.pop("status_label_ko", None)
+    return record
+
+
 def load_followups() -> list[dict]:
     if not FOLLOWUPS_PATH.exists():
         return []
     try:
-        return json.loads(FOLLOWUPS_PATH.read_text(encoding="utf-8"))
+        return [_migrate(r) for r in json.loads(FOLLOWUPS_PATH.read_text(encoding="utf-8"))]
     except (json.JSONDecodeError, OSError):
         return []
 
@@ -174,24 +184,32 @@ def create_followup(signal_id: str) -> dict:
     if draft is None:
         draft = _fill_template(template, signal)
 
+    now = _now()
     record = {
         "followup_id": f"FU-{len(items) + 1:04d}",
+        "title": f"{signal.target} {signal.name_ko} 확인",   # 이슈 내용이 곧 제목
         "signal_id": signal.signal_id,
         "signal_name_ko": signal.name_ko,
-        "target": signal.target,
+        "target": signal.target,                               # 관련 팀(또는 일자)
+        "priority": signal.priority,                           # 중요도 = 관련 이슈의 검토 우선순위
+        "priority_label_ko": f"{signal.priority} · " + {
+            "HIGH": "우선 확인", "ATTENTION": "확인 권장",
+            "CANDIDATE": "탐색 신호", "DATA_QUALITY": "데이터 검증 필요",
+        }.get(signal.priority, ""),
         "audience": template["audience"],
         "template_id": template_id,
         "generation_mode": generation_mode,
-        "status": "AI_DRAFT",
-        "status_label_ko": STATUS_LABEL_KO["AI_DRAFT"],
+        "status": DEFAULT_STATUS,
         "subject": draft["subject"],
         "body": draft["body"],
         "questions": draft["questions"],
         "footer": footer,
         "evidence_snapshot": signal.evidence_flat(),
-        "next_review_date": None,
-        "created_at": _now(),
-        "history": [{"at": _now(), "from": None, "to": "AI_DRAFT", "by": "agent"}],
+        "start_date": now[:10],
+        "next_review_date": None,                              # 점검 날짜
+        "created_at": now,
+        "notes": [],                                           # 페이지 기록 로그
+        "history": [{"at": now, "from": None, "to": DEFAULT_STATUS, "by": "agent"}],
     }
     items.append(record)
     _save_followups(items)
@@ -200,8 +218,9 @@ def create_followup(signal_id: str) -> dict:
 
 def update_followup(followup_id: str, draft_text: str | None = None,
                     subject: str | None = None, status: str | None = None,
-                    next_review_date: str | None = None) -> dict:
-    """인사담당자의 편집/상태 전환. 허용된 전이만 가능하다."""
+                    next_review_date: str | None = None, title: str | None = None,
+                    author: str = "hr_reviewer") -> dict:
+    """편집/속성 변경. 상태는 STATUSES 내에서 자유 전환하며 변경 이력에 작성자를 남긴다."""
     items = load_followups()
     record = next((f for f in items if f["followup_id"] == followup_id), None)
     if record is None:
@@ -211,20 +230,30 @@ def update_followup(followup_id: str, draft_text: str | None = None,
         record["body"] = draft_text
     if subject is not None:
         record["subject"] = subject
+    if title is not None and title.strip():
+        record["title"] = title.strip()
     if next_review_date is not None:
-        record["next_review_date"] = next_review_date
+        record["next_review_date"] = next_review_date or None
 
     if status is not None and status != record["status"]:
-        allowed = STATUS_FLOW.get(record["status"], [])
-        if status not in allowed:
-            return {"error": f"{record['status']} → {status} 전환은 허용되지 않습니다. "
-                             f"가능한 전환: {allowed}"}
-        if status == "MONITORING" and not record.get("next_review_date"):
-            return {"error": "MONITORING 전환에는 next_review_date가 필요합니다."}
+        if status not in STATUSES:
+            return {"error": f"허용되지 않는 상태: {status}. 가능한 값: {STATUSES}"}
         record["history"].append({"at": _now(), "from": record["status"],
-                                  "to": status, "by": "hr_reviewer"})
+                                  "to": status, "by": author})
         record["status"] = status
-        record["status_label_ko"] = STATUS_LABEL_KO[status]
 
+    _save_followups(items)
+    return record
+
+
+def add_note(followup_id: str, text: str, author: str) -> dict:
+    """팔로업 페이지에 기록(노트)을 추가한다 — 작성자·시각이 함께 남는다."""
+    if not text.strip():
+        return {"error": "기록 내용이 비어 있습니다."}
+    items = load_followups()
+    record = next((f for f in items if f["followup_id"] == followup_id), None)
+    if record is None:
+        return {"error": f"존재하지 않는 followup_id: {followup_id}"}
+    record["notes"].append({"at": _now(), "by": author, "text": text.strip()})
     _save_followups(items)
     return record

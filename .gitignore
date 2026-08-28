@@ -6,6 +6,10 @@ __pycache__/
 
 # runtime state (human-review workflow data, not source)
 data/followups.json
+data/chat_sessions.json
+data/captions.json
+data/profiles.json
+data/avatars/
 
 # local secrets (키는 절대 커밋하지 않는다 — .env.example 참조)
 .env

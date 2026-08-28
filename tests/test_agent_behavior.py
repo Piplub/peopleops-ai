@@ -198,32 +198,40 @@ def test_system_texts_pass_validator():
         assert find_forbidden_claims(text) == [], text[:80]
 
 
-def test_followup_lifecycle_isolated(bundle, tmp_path, monkeypatch):
-    """template fallback 초안 생성 → 중복 가드 → 상태 전이 규칙 (경로 격리)."""
+def test_followup_page_model_isolated(bundle, tmp_path, monkeypatch):
+    """페이지형 팔로업: 제목·중요도 자동 부여, 상태 자유 전환, 작성자 로그 (경로 격리)."""
     from tools import followup as fu
 
     monkeypatch.setattr(fu, "FOLLOWUPS_PATH", tmp_path / "followups.json")
     monkeypatch.setattr(fu.llm_config, "is_llm_available", lambda: False)
-    signal_id = bundle.signals[0].signal_id
+    signal = bundle.signals[0]
 
-    record = fu.create_followup(signal_id)
-    assert record["status"] == "AI_DRAFT"
+    record = fu.create_followup(signal.signal_id)
+    assert record["status"] == "진행 전"
     assert record["generation_mode"] == "template_fallback"
-    assert record["subject"] and record["body"] and record["questions"]
+    assert signal.target in record["title"]                # 이슈 내용이 제목
+    assert record["priority"] == signal.priority           # 중요도 = 관련 이슈 우선순위
+    assert record["notes"] == [] and record["start_date"]
     assert find_forbidden_claims(record["subject"] + record["body"]) == []
     json.dumps(record, ensure_ascii=False)
 
-    dup = fu.create_followup(signal_id)
+    dup = fu.create_followup(signal.signal_id)
     assert dup.get("note") and dup["followup_id"] == record["followup_id"]
 
     fid = record["followup_id"]
-    assert "error" in fu.update_followup(fid, status="MONITORING")   # 날짜 없이 불가
-    assert "error" in fu.update_followup(fid, status="CLOSED")       # 단계 건너뛰기 불가
-    assert fu.update_followup(fid, status="REVIEWED")["status"] == "REVIEWED"
-    done = fu.update_followup(fid, status="MONITORING", next_review_date="2026-09-15")
-    assert done["status"] == "MONITORING" and done["next_review_date"] == "2026-09-15"
-    assert fu.update_followup(fid, status="CLOSED")["status"] == "CLOSED"
-    assert "error" in fu.update_followup("FU-9999", status="REVIEWED")
+    assert "error" in fu.update_followup(fid, status="없는상태")
+    moved = fu.update_followup(fid, status="진행 중", author="테스터")
+    assert moved["status"] == "진행 중"
+    assert moved["history"][-1]["by"] == "테스터"          # 작성자 로그
+    held = fu.update_followup(fid, status="보류", next_review_date="2026-09-15",
+                              title="새 제목", author="테스터")
+    assert held["status"] == "보류" and held["next_review_date"] == "2026-09-15"
+    assert held["title"] == "새 제목"
+
+    noted = fu.add_note(fid, "팀장 회신 확인 — 일정 peak로 파악", author="테스터")
+    assert noted["notes"][-1]["by"] == "테스터"
+    assert "error" in fu.add_note(fid, "   ", author="테스터")
+    assert "error" in fu.update_followup("FU-9999", status="완료")
     assert "error" in fu.create_followup("SIG-없는신호")
 
 

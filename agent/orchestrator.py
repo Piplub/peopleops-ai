@@ -167,12 +167,17 @@ def run_agent(user_message: str, history: list[dict] | None = None) -> AgentTurn
                                 "content": json.dumps(parsed, ensure_ascii=False)})
                 return AgentTurn(parsed=parsed, tool_calls=tool_calls, history=history)
 
+            # history는 항상 JSON 직렬화 가능한 dict로 유지한다 (세션 파일 저장 대비).
+            # thinking block의 signature 등 필드는 그대로 보존되어 재전송에 문제없다.
+            content_dicts = [b.model_dump(mode="json", exclude_none=True)
+                             for b in response.content]
+
             if response.stop_reason == "pause_turn":
-                history.append({"role": "assistant", "content": response.content})
+                history.append({"role": "assistant", "content": content_dicts})
                 continue
 
             if response.stop_reason == "tool_use":
-                history.append({"role": "assistant", "content": response.content})
+                history.append({"role": "assistant", "content": content_dicts})
                 results = []
                 for block in response.content:
                     if block.type != "tool_use":

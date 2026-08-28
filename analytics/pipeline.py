@@ -6,7 +6,8 @@ Streamlit과 agent tool이 같은 결과를 공유하도록 단일 lru_cache를 
 from __future__ import annotations
 
 import functools
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from analytics.calculate_metrics import MetricsBundle, build_metrics
@@ -25,6 +26,7 @@ class AnalysisBundle:
     signals: list[Signal]
     taxonomy: dict
     priority_rules: dict
+    generated_at: str = field(default="", compare=False)   # 분석 갱신 시각 (UI 표시용)
 
     @property
     def teams_with_no_signal(self) -> list[str]:
@@ -41,7 +43,8 @@ def build_bundle(data_dir: str | Path = DATA_DIR,
     signals = scan_signals(metrics, taxonomy, clean.dq_report)
     signals = assign_priorities(signals, priority_rules)
     return AnalysisBundle(clean=clean, metrics=metrics, signals=signals,
-                          taxonomy=taxonomy, priority_rules=priority_rules)
+                          taxonomy=taxonomy, priority_rules=priority_rules,
+                          generated_at=datetime.now().isoformat(timespec="seconds"))
 
 
 @functools.lru_cache(maxsize=1)

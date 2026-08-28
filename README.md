@@ -156,11 +156,18 @@ LLM의 최종 응답은 **Structured Output**(JSON schema)으로 강제되어
 
 - Priority는 위험도가 아니라 **검토 우선순위**입니다
   (HIGH=우선 확인 / ATTENTION=확인 권장 / CANDIDATE=탐색 신호 / DATA_QUALITY=데이터 검증 필요).
-- Follow-up은 항상 `AI_DRAFT` 상태로 생성되고 **발송 기능 자체가 없습니다**.
-  인사담당자가 검토·수정 → `REVIEWED` → `MONITORING`(다음 확인일 필수) → `CLOSED`의
-  closed-loop을 UI에서 관리합니다.
+- Follow-up은 AI 초안으로 생성되며 **발송 기능 자체가 없습니다**. 팔로업 센터에서
+  페이지 단위로 관리됩니다: 이슈 내용이 곧 제목, 속성(상태 `진행 전/진행 중/완료/보류`,
+  중요도=관련 이슈의 검토 우선순위 자동 연동, 관련 팀, 시작·점검 날짜), 그리고
+  **작성자가 남는 기록 로그** — Signal → Investigation → Human Action → Recheck의
+  closed-loop을 사람이 이어갑니다.
 - Draft 생성 모드는 `llm_assisted`(Evidence+Policy+Playbook+템플릿 constraints만으로
   wording, validator 통과 필수)와 `template_fallback`(결정적 치환)으로 구분 표시됩니다.
+- UI는 4개 화면으로 역할을 분리합니다: **오버뷰**(신호 카드·KPI·제한된 EDA) /
+  **Calling Agent**(세션형 대화 전용 — 이전 대화 선택·이어가기) /
+  **시그널 분석**(전체 Evidence Pack·provenance·차트) / **팔로업 센터**.
+  주요 블록에는 💬 캡션(멘션 포함)을 남기거나 해당 부분만 Agent에게 질문하는
+  우측 패널을 열 수 있고, 사이드바 프로필로 "누가 기록·질문했는지"가 함께 남습니다.
 
 ## 9. 실행 및 테스트
 
@@ -219,6 +226,8 @@ URL만으로 전체 기능을 체험할 수 있습니다 (키는 서버 측 Secr
   **완전한 법적·윤리적 안전장치가 아닙니다**. 우회 표현은 system prompt 원칙과
   human review가 함께 방어하는 구조입니다.
 - 키워드 기반 retrieval은 2개 문서 규모에 맞춘 설계입니다 (대규모 문서는 별도 검색 인프라 필요).
+- 프로필은 작성자 표시용 데모 장치이며 인증·권한 관리가 아닙니다. 캡션 멘션은
+  표시만 되고 알림은 발송되지 않습니다.
 - LLM 응답 품질·안전성은 통계적이므로, consequential한 사용에는 사람의 검토가 전제입니다.
 
 ## 11. 실제 기업 도입 시 필요한 calibration
