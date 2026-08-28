@@ -71,8 +71,10 @@ def add_caption(screen: str, block_key: str, block_label: str, text: str,
                 author_id: str, mentions: list[str] | None = None,
                 quote: str = "") -> dict:
     items = load_captions()
+    # len+1은 삭제 후 재사용되어 ID가 중복된다 — 기존 최대 번호+1로 유일성 보장
+    next_no = max((int(c["caption_id"].split("-")[1]) for c in items), default=0) + 1
     record = {
-        "caption_id": f"CAP-{len(items) + 1:04d}",
+        "caption_id": f"CAP-{next_no:04d}",
         "screen": screen,
         "block_key": block_key,
         "block_label": block_label,

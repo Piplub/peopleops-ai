@@ -59,6 +59,19 @@ def test_caption_edit_delete_author_only(tmp_path, monkeypatch):
     assert "error" in cp.update_caption("CAP-9999", "P001", text="없음")
 
 
+def test_caption_ids_unique_after_delete(tmp_path, monkeypatch):
+    """len+1 방식의 ID 재사용 버그 회귀 방지: 삭제 후 추가해도 ID가 중복되지 않는다."""
+    from tools import captions as cp
+    monkeypatch.setattr(cp, "CAPTIONS_PATH", tmp_path / "captions.json")
+    a = cp.add_caption("s", "b", "l", "첫번째", "P001")
+    b = cp.add_caption("s", "b", "l", "두번째", "P001")
+    cp.delete_caption(a["caption_id"], "P001")
+    c = cp.add_caption("s", "b", "l", "세번째", "P001")
+    ids = [x["caption_id"] for x in cp.load_captions()]
+    assert len(ids) == len(set(ids)), ids
+    assert c["caption_id"] not in (a["caption_id"], b["caption_id"])
+
+
 def test_mention_inbox_flow(tmp_path, monkeypatch):
     from tools import captions as cp
     monkeypatch.setattr(cp, "CAPTIONS_PATH", tmp_path / "captions.json")

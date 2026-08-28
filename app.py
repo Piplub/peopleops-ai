@@ -469,11 +469,11 @@ def _render_caption_item(c: dict, me: str):
     if c.get("mentions"):
         st.caption("멘션: " + ", ".join("@" + display_name(m) for m in c["mentions"]))
     if c["author_id"] == me:                     # 본인 작성분만 수정/삭제 가능
-        col_edit, col_del, _ = st.columns([1, 1, 3])
-        if col_edit.button("✏️ 수정", key=f"ce_{cid}"):
+        col_edit, col_del = st.columns(2)        # 좁은 레일에서 버튼이 잘리지 않도록 균등 2열
+        if col_edit.button("✏️ 수정", key=f"ce_{cid}", width="stretch"):
             st.session_state[f"edit_cap_{cid}"] = True
             st.rerun()
-        if col_del.button("🗑 삭제", key=f"cd_{cid}"):
+        if col_del.button("🗑 삭제", key=f"cd_{cid}", width="stretch"):
             result = delete_caption(cid, me)
             if "error" in result:
                 st.toast(f"삭제 실패: {result['error']}")
