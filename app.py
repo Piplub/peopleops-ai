@@ -63,7 +63,26 @@ SCREEN_OVERVIEW = "📊 오버뷰"
 SCREEN_AGENT = "🤖 Calling Agent"
 SCREEN_SIGNAL = "🔍 시그널 분석"
 SCREEN_FOLLOWUP = "📝 팔로업 센터"
-SCREENS = [SCREEN_OVERVIEW, SCREEN_AGENT, SCREEN_SIGNAL, SCREEN_FOLLOWUP]
+SCREENS = [SCREEN_AGENT, SCREEN_OVERVIEW, SCREEN_SIGNAL, SCREEN_FOLLOWUP]
+
+# 화면/프로필 선택은 URL 쿼리 파라미터에 고정한다.
+# session_state에만 두면 Streamlit 세션 재생성(웹소켓 재연결·소스 리로드·새로고침)
+# 시점에 조용히 초기화되어 "오버뷰로 튕기는" 현상이 생긴다.
+_SLUG_BY_SCREEN = {SCREEN_OVERVIEW: "overview", SCREEN_AGENT: "agent",
+                   SCREEN_SIGNAL: "signal", SCREEN_FOLLOWUP: "followup"}
+_SCREEN_BY_SLUG = {v: k for k, v in _SLUG_BY_SCREEN.items()}
+
+
+def set_screen(name: str):
+    st.session_state["screen"] = name
+    st.query_params["screen"] = _SLUG_BY_SCREEN.get(name, "overview")
+
+
+def restore_screen():
+    """세션에 screen이 없으면(새 세션/재연결) URL에서 복원한다."""
+    if "screen" not in st.session_state:
+        slug = st.query_params.get("screen")
+        st.session_state["screen"] = _SCREEN_BY_SLUG.get(slug, SCREEN_OVERVIEW)
 
 
 def priority_chip(priority: str) -> str:
@@ -74,12 +93,11 @@ def priority_chip(priority: str) -> str:
 
 
 def _current_profile_id() -> str:
+    """현재 프로필 id. widget-keyed state를 여기서 쓰지 않는다 (본문 렌더 중
+    widget 상태를 수정하면 StreamlitAPIException이 나므로 읽기 전용 fallback)."""
     profiles = load_profiles()
     pid = st.session_state.get("profile_id")
-    if pid not in {p["profile_id"] for p in profiles}:
-        pid = profiles[0]["profile_id"]
-        st.session_state["profile_id"] = pid
-    return pid
+    return pid if pid in {p["profile_id"] for p in profiles} else profiles[0]["profile_id"]
 
 
 def _window_bounds(bundle):
@@ -682,21 +700,23 @@ def _profile_dialog():
     new_name = st.text_input("이름", key="profile_new_name")
     new_avatar = st.text_input("이모지", value="🙂", key="profile_new_avatar")
     if st.button("＋ 추가", key="profile_add") and new_name.strip():
-        created = create_profile(new_name, new_avatar)
-        st.session_state["profile_id"] = created["profile_id"]
+        # widget-keyed 상태(profile_id)는 위젯 생성 후 수정하면 예외가 나므로
+        # 직접 바꾸지 않는다 — 추가 후 사이드바에서 선택하면 된다.
+        create_profile(new_name, new_avatar)
         st.rerun()
 
 
 def render_sidebar(bundle):
     with st.sidebar:
         st.title("PeopleOps AI")
+
         st.caption("HR Operations Signal Agent")
 
         current_screen = st.session_state.get("screen", SCREEN_OVERVIEW)
         for name in SCREENS:
             if st.button(name, key=f"nav_{name}", width="stretch",
                          type="primary" if name == current_screen else "secondary"):
-                st.session_state["screen"] = name
+                set_screen(name)
                 st.rerun()
 
         st.divider()
@@ -715,9 +735,18 @@ def render_sidebar(bundle):
         st.divider()
         profiles = load_profiles()
         ids = [p["profile_id"] for p in profiles]
+        # 프로필 선택도 URL에 고정 — 세션 재생성 시 첫 번째 프로필로 되돌아가지 않도록
+        if "profile_id" not in st.session_state:
+            saved = st.query_params.get("profile")
+            st.session_state["profile_id"] = saved if saved in ids else ids[0]
+
+        def _persist_profile():
+            st.query_params["profile"] = st.session_state["profile_id"]
+
         col_profile, col_gear = st.columns([4, 1])
         with col_profile:
-            st.selectbox("프로필", ids, format_func=display_name, key="profile_id")
+            st.selectbox("프로필", ids, format_func=display_name, key="profile_id",
+                         on_change=_persist_profile)
         with col_gear:
             st.markdown("<div style='height:1.8em'></div>", unsafe_allow_html=True)
             if st.button("⚙️", key="profile_settings", help="프로필 이름·사진 변경"):
@@ -729,7 +758,8 @@ def main():
     _load_hosted_secrets()
 
     if "nav_target" in st.session_state:
-        st.session_state["screen"] = st.session_state.pop("nav_target")
+        set_screen(st.session_state.pop("nav_target"))
+    restore_screen()
 
     bundle = get_bundle()
     render_sidebar(bundle)
