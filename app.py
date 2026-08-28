@@ -212,20 +212,11 @@ _CAPTION_LAYER_JS = r"""
       const k = el.id.replace("cap-icon-", "");
       if (!CFG.blocks.some((b) => b.key === k)) el.remove();
     });
-    const mainRect = mainCol.getBoundingClientRect();
-    const anchors = CFG.blocks
-      .map((b) => ({ key: b.key, el: anchorOf(b.key) }))
-      .filter((a) => a.el)
-      .sort((a, b2) => a.el.getBoundingClientRect().top - b2.el.getBoundingClientRect().top);
-    const zones = [];
-    anchors.forEach((a, i) => {
-      const top = a.el.getBoundingClientRect().top + P.scrollY;
-      const bottom = i + 1 < anchors.length
-        ? anchors[i + 1].el.getBoundingClientRect().top + P.scrollY : top + 400;
-      let icon = D.getElementById("cap-icon-" + a.key);
+    for (const b of CFG.blocks) {
+      let icon = D.getElementById("cap-icon-" + b.key);
       if (!icon) {
         icon = D.createElement("div");
-        icon.id = "cap-icon-" + a.key;
+        icon.id = "cap-icon-" + b.key;
         icon.className = "cap-hover-icon";
         icon.title = "캡션 남기기";
         icon.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" '
@@ -233,18 +224,41 @@ _CAPTION_LAYER_JS = r"""
           + '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
         D.body.appendChild(icon);
       }
-      icon.onclick = () => { P.__capState[a.key] = "expanded"; P.__lastOpen = a.key; layout(); };
+      const key = b.key;
+      icon.onclick = () => { P.__capState[key] = "expanded"; P.__lastOpen = key; layout(); };
       icon.style.position = "absolute";
-      icon.style.left = (mainRect.right + P.scrollX - 30) + "px";
-      icon.style.top = (top + 2) + "px";
-      zones.push({ top, bottom, icon });
-    });
-    P.__capZones = zones;
+    }
+    // 호버 존은 캐싱하지 않고 매번 라이브로 계산한다 — 차트 등 늦게 로드되는
+    // 요소가 레이아웃을 밀어도 어긋나지 않는다. 존 = 앵커 y ~ 다음 앵커 y
+    // (마지막 블록은 본문 컬럼 하단까지), x는 본문 컬럼 안쪽으로 제한.
+    P.__capComputeZones = () => {
+      const mainRect = mainCol.getBoundingClientRect();
+      const anchors = CFG.blocks
+        .map((b2) => ({ key: b2.key, el: anchorOf(b2.key) }))
+        .filter((a) => a.el)
+        .sort((a, b2) => a.el.getBoundingClientRect().top - b2.el.getBoundingClientRect().top);
+      return anchors.map((a, i) => {
+        const top = a.el.getBoundingClientRect().top + P.scrollY;
+        const bottom = i + 1 < anchors.length
+          ? anchors[i + 1].el.getBoundingClientRect().top + P.scrollY
+          : mainRect.bottom + P.scrollY;
+        return { top, bottom,
+                 left: mainRect.left + P.scrollX, right: mainRect.right + P.scrollX,
+                 icon: D.getElementById("cap-icon-" + a.key) };
+      });
+    };
     if (!P.__capMoveBound) {
       P.__capMoveBound = true;
       P.addEventListener("mousemove", (ev) => {
-        (P.__capZones || []).forEach((z) =>
-          z.icon.classList.toggle("show", ev.pageY >= z.top && ev.pageY < z.bottom));
+        const zones = P.__capComputeZones ? P.__capComputeZones() : [];
+        for (const z of zones) {
+          if (!z.icon) continue;
+          const inside = ev.pageY >= z.top && ev.pageY < z.bottom
+            && ev.pageX >= z.left && ev.pageX <= z.right + 34;
+          z.icon.style.left = (z.right - 26) + "px";
+          z.icon.style.top = (z.top + 2) + "px";
+          z.icon.classList.toggle("show", inside);
+        }
       });
     }
   }
@@ -579,12 +593,9 @@ def render_overview(bundle):
     st.caption("priority는 위험도가 아니라 **HR 검토 우선순위**입니다.")
 
     # 카드 전체가 클릭 대상: 안의 버튼을 투명 오버레이로 늘려 덮는다.
-    # 호버 시 배경색이 서서히(0.3s ease) 진해진다 — 테마에 따라 흰/검 반투명.
-    try:
-        theme_type = st.context.theme.type or "light"
-    except Exception:
-        theme_type = "light"
-    hover_rgba = "rgba(255,255,255,0.07)" if theme_type == "dark" else "rgba(0,0,0,0.05)"
+    # 호버색은 서버에서 테마를 추측하지 않고 CSS light-dark()로 클라이언트가 결정한다
+    # (서버측 감지가 틀리면 라이트 모드에 흰색이 입혀져 아무 변화도 안 보인다).
+    hover_rgba = "light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.07))"
     # 주의: 이 Streamlit 버전은 bordered container가 stLayoutWrapper로 렌더된다.
     # :has()를 직계 자식 체인으로 한정해 조상 wrapper가 함께 매칭되는 것을 막는다.
     card_sel = ('div[data-testid="stLayoutWrapper"]:has(> div[data-testid="stVerticalBlock"] '
@@ -596,6 +607,7 @@ def render_overview(bundle):
         transition: background-color .3s ease;
     }}
     {card_sel}:hover {{
+        background-color: rgba(128, 128, 128, 0.12);   /* light-dark() 미지원 fallback */
         background-color: {hover_rgba};
     }}
     /* absolute의 기준이 되는 positioned 조상이 stElementContainer(자체 relative)라서
