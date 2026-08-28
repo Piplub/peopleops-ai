@@ -301,6 +301,11 @@ _CAPTION_LAYER_JS = r"""
       const k = el.id.replace("cap-icon-", "");
       if (!CFG.blocks.some((b) => b.key === k)) el.remove();
     });
+    // 시그널 전환 등으로 키가 바뀌면 이전 키의 배지가 DOM에 남는다 — 정리
+    D.querySelectorAll(".cap-mini-badge").forEach((el) => {
+      const k = el.id.replace("cap-badge-", "");
+      if (!CFG.blocks.some((b) => b.key === k)) el.remove();
+    });
     for (const b of CFG.blocks) {
       let icon = D.getElementById("cap-icon-" + b.key);
       if (!icon) {
@@ -856,6 +861,9 @@ def render_signal_analysis(bundle):
         (f"reasons_{signal.signal_id}", f"{signal.target} 탐지·우선순위 근거"),
         (f"chart_{signal.signal_id}", f"{signal.target} 추이 차트"),
         (f"evidence_{signal.signal_id}", f"{signal.target} Evidence Pack"),
+        (f"unknowns_{signal.signal_id}", f"{signal.target} 확인되지 않은 것"),
+        (f"policy_{signal.signal_id}", f"{signal.target} 관련 규정"),
+        (f"playbook_{signal.signal_id}", f"{signal.target} 권장 확인 절차"),
     ]
     main_col, rail_col = st.columns([0.68, 0.32], gap="medium")
 
@@ -904,10 +912,12 @@ def render_signal_analysis(bundle):
                              [["date", "present_count", "late_count", "teams_affected"]],
                              width="stretch")
 
+        caption_anchor(blocks[3][0])
         st.markdown("**확인되지 않은 것** — 현재 데이터만으로 판단할 수 없는 영역")
         for u in UNKNOWNS_BY_TYPE.get(signal.signal_type, []):
             st.markdown(f"- {u}")
 
+        caption_anchor(blocks[4][0])
         with st.expander("관련 규정 (가상 사규)"):
             policy = search_hr_policy(signal.name_ko)
             if policy["results"]:
@@ -917,6 +927,7 @@ def render_signal_analysis(bundle):
             else:
                 st.caption(policy.get("note", ""))
 
+        caption_anchor(blocks[5][0])
         with st.expander("권장 확인 절차 (Investigation Playbook)"):
             pb = search_investigation_playbook(signal.signal_type)
             for r in pb["results"]:
