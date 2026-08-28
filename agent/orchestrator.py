@@ -222,8 +222,13 @@ def run_agent(user_message: str, history: list[dict] | None = None) -> AgentTurn
         return AgentTurn(parsed=None, tool_calls=tool_calls, history=history,
                          error="API 요청 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.")
     except anthropic.APIStatusError as exc:
+        try:
+            detail = exc.body.get("error", {}).get("message", "")
+        except Exception:
+            detail = ""
         return AgentTurn(parsed=None, tool_calls=tool_calls, history=history,
-                         error=f"API 오류가 발생했습니다 (status {exc.status_code}). 잠시 후 다시 시도해 주세요.")
+                         error=(f"API 오류가 발생했습니다 (status {exc.status_code}). "
+                                f"{detail or '잠시 후 다시 시도해 주세요.'}"))
     except anthropic.APIConnectionError:
         return AgentTurn(parsed=None, tool_calls=tool_calls, history=history,
                          error="API 서버에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.")
