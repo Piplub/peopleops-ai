@@ -125,36 +125,32 @@ def _window_bounds(bundle):
 _CAPTION_LAYER_JS = r"""
 (function () {
   const P = window.parent, D = P.document;
-  P.__capState = P.__capState || {};   // key -> "expanded" | "collapsed" | "mini" | "hidden"
+  P.__capState = P.__capState || {};   // key -> "expanded" | "collapsed" | (없음=닫힘)
   if (CFG.focus) { P.__capState[CFG.focus] = "expanded"; P.__lastOpen = CFG.focus; }
 
-  const old = D.getElementById("cap-layer-style");
-  if (old) old.remove();
+  // 구버전 잔재 정리 (본문 우측의 별도 호버 아이콘은 폐지 — 인디케이터로 통합)
+  D.querySelectorAll(".cap-hover-icon").forEach((el) => el.remove());
+  const legacy = D.getElementById("cap-layer-style");
+  if (legacy) legacy.remove();
   {
-    // 매 실행 textContent를 갱신한다 — skip-if-exists면 열린 세션에 CSS 수정이 반영되지 않는다
     let s = D.getElementById("cap-layer-style-v2");
     if (!s) { s = D.createElement("style"); s.id = "cap-layer-style-v2"; D.head.appendChild(s); }
     s.textContent = [
-      // 하단 바: 생략 표시(⋯)와 접기/펼치기 기호 — 보이는 내용 아래, 아래 테두리 위
       ".cap-bottom{position:absolute;left:1px;right:1px;bottom:1px;display:flex;align-items:center;",
       "justify-content:center;gap:10px;height:24px;z-index:8;border-radius:0 0 8px 8px;}",
       ".cap-ell{color:#8a8984;font-size:14px;letter-spacing:2px;line-height:1;}",
       ".cap-chev{cursor:pointer;color:#8a8984;font-size:14px;line-height:1;padding:0 8px;user-select:none;}",
       ".cap-chev:hover{color:#555;}",
-      // 우상단 완전 접기 기호
       ".cap-min{position:absolute;top:4px;right:8px;cursor:pointer;color:#8a8984;",
       "font-size:13px;font-weight:600;padding:2px 6px;user-select:none;z-index:9;}",
       ".cap-min:hover{color:#555;}",
-      // 완전 접기 배지: 채워진 말풍선 + 개수만
-      ".cap-mini-badge{position:absolute;left:0;display:none;align-items:center;gap:6px;",
+      // 블록당 단일 인디케이터 — DB 기준: 캡션 있으면 채운 말풍선+개수 상시,
+      // 없으면 빈 말풍선을 블록 호버 시에만 표시
+      ".cap-ind{position:absolute;left:0;display:flex;align-items:center;gap:6px;",
       "color:#8a8984;cursor:pointer;padding:3px 9px;border-radius:12px;font-size:12.5px;z-index:8;}",
-      ".cap-mini-badge:hover{background:rgba(128,128,128,.15);color:#555;}",
-      // pointer-events: 숨김 상태의 아이콘이 다른 화면 위에서 클릭을 가로채지 않도록
-      ".cap-hover-icon{position:absolute;width:26px;height:26px;display:flex;align-items:center;",
-      "justify-content:center;border-radius:6px;cursor:pointer;color:#8a8984;opacity:0;",
-      "pointer-events:none;transition:opacity .18s ease;z-index:50;}",
-      ".cap-hover-icon.show{opacity:1;pointer-events:auto;}",
-      ".cap-hover-icon:hover{background:rgba(128,128,128,.15);color:#555;}",
+      ".cap-ind:hover{background:rgba(128,128,128,.15);color:#555;}",
+      ".cap-ind.empty{opacity:0;pointer-events:none;transition:opacity .18s ease;}",
+      ".cap-ind.empty.show{opacity:1;pointer-events:auto;}",
       ".cap-abs{transition:top .2s ease;}",
     ].join("");
   }
@@ -171,9 +167,6 @@ _CAPTION_LAYER_JS = r"""
     return m ? m.closest('[data-testid="stLayoutWrapper"]') : null;
   };
   const anchorOf = (k) => D.getElementById("anchor-" + k);
-
-  // 테두리를 그리는 요소를 찾는다 — 그 요소의 내부를 잘라야
-  // 접기 상태에서도 테두리가 줄어든 내용을 온전히 감싼다.
   const boxOf = (wrap) => {
     const bw = (el) => parseFloat(getComputedStyle(el).borderTopWidth) || 0;
     if (bw(wrap) > 0) return wrap;
@@ -181,6 +174,37 @@ _CAPTION_LAYER_JS = r"""
     if (inner && bw(inner) > 0) return inner;
     return inner || wrap;
   };
+
+  const FILLED = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">'
+    + '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+  const OUTLINE = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" '
+    + 'stroke="currentColor" stroke-width="2" stroke-linejoin="round">'
+    + '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+
+  function indicatorOf(key, count) {
+    let b = D.getElementById("cap-ind-" + key);
+    if (!b) {
+      b = D.createElement("div");
+      b.id = "cap-ind-" + key;
+      b.className = "cap-ind";
+      b.title = "캡션";
+      railCol.appendChild(b);
+    }
+    // 표시는 항상 실제 DB(count) 기준으로 다시 그린다 — UI 잔존 상태로 그리지 않는다
+    if (count > 0) {
+      b.classList.remove("empty");
+      b.innerHTML = FILLED + '<span class="cap-cnt">' + count + "</span>";
+    } else {
+      b.classList.add("empty");
+      b.innerHTML = OUTLINE;   // 개수 미표시 — 존재하지 않는 캡션을 암시하지 않는다
+    }
+    b.onclick = () => {
+      P.__capState[key] = "expanded";
+      P.__lastOpen = key;
+      layout();
+    };
+    return b;
+  }
 
   function ensureBits(wrap, key) {
     const box = boxOf(wrap);
@@ -192,7 +216,7 @@ _CAPTION_LAYER_JS = r"""
       bar.innerHTML = '<span class="cap-ell">⋯</span><span class="cap-chev"></span>';
       box.appendChild(bar);
     }
-    bar.querySelector(".cap-chev").onclick = (ev) => {   // 매 실행 재할당 (realm 사망 대비)
+    bar.querySelector(".cap-chev").onclick = (ev) => {
       ev.stopPropagation();
       if (P.__capState[key] === "expanded") {
         P.__capState[key] = "collapsed";
@@ -208,35 +232,13 @@ _CAPTION_LAYER_JS = r"""
       minBtn.title = "완전 접기";
       box.appendChild(minBtn);
     }
-    minBtn.onclick = (ev) => {                            // 매 실행 재할당
+    minBtn.onclick = (ev) => {
       ev.stopPropagation();
-      P.__capState[key] = "mini";
+      delete P.__capState[key];          // 닫힘 = 인디케이터만 (DB 기준 표시)
       if (P.__lastOpen === key) P.__lastOpen = null;
       layout();
     };
     return { box, bar };
-  }
-
-  function badgeOf(key, count) {
-    let b = D.getElementById("cap-badge-" + key);
-    if (!b) {
-      b = D.createElement("div");
-      b.id = "cap-badge-" + key;
-      b.className = "cap-mini-badge";
-      b.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">'
-        + '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
-        + '<span class="cap-cnt"></span>';
-      railCol.appendChild(b);
-    }
-    // 리스너는 매 실행마다 onclick으로 재할당한다 — 이 요소가 이전 iframe이 만든
-    // 것이면 그 realm의 addEventListener 핸들러는 이미 죽어 있다.
-    b.onclick = () => {
-      P.__capState[key] = "expanded";
-      P.__lastOpen = key;
-      layout();
-    };
-    b.querySelector(".cap-cnt").textContent = count;
-    return b;
   }
 
   function prep(entry) {
@@ -246,15 +248,15 @@ _CAPTION_LAYER_JS = r"""
     wrap.style.left = "0";
     wrap.style.right = "6px";
     wrap.style.top = top + "px";
-    const badge = badgeOf(key, count);
-    if (state === "hidden") { wrap.style.display = "none"; badge.style.display = "none"; return; }
-    if (state === "mini") {   // px로 자르지 않는다: 말풍선+개수 배지만
+    wrap.style.zIndex = state === "expanded" ? "20" : "15";   // 카드가 인디케이터(z8)보다 위
+    const ind = indicatorOf(key, count);
+    ind.style.top = top + "px";
+    if (state !== "expanded" && state !== "collapsed") {   // 닫힘: 카드 숨김 + 인디케이터
       wrap.style.display = "none";
-      badge.style.display = "flex";
-      badge.style.top = top + "px";
+      ind.style.display = "flex";
       return;
     }
-    badge.style.display = "none";
+    ind.style.display = "none";
     wrap.style.display = "block";
     wrap.style.maxHeight = "none";
     wrap.style.overflow = "visible";
@@ -267,7 +269,7 @@ _CAPTION_LAYER_JS = r"""
       box.style.maxHeight = "none";
       ell.style.display = "none";
       chev.textContent = "︿";
-    } else {                   // collapsed: 내용은 잘리지만 테두리는 box를 온전히 감싼다
+    } else {
       box.style.maxHeight = H_COLLAPSED + "px";
       const overflowing = box.scrollHeight > H_COLLAPSED + 2;
       ell.style.display = overflowing ? "inline" : "none";
@@ -276,92 +278,95 @@ _CAPTION_LAYER_JS = r"""
   }
 
   function layout() {
+    // 키가 바뀐(다른 신호) 잔존 인디케이터 정리
+    D.querySelectorAll(".cap-ind").forEach((el) => {
+      const k = el.id.replace("cap-ind-", "");
+      if (!CFG.blocks.some((b) => b.key === k)) el.remove();
+    });
+    D.querySelectorAll(".cap-mini-badge").forEach((el) => el.remove());  // 구버전 배지 제거
+
+    // 인디케이터는 wrap/anchor 준비 여부와 무관하게 항상 먼저 갱신한다
+    // (skip되면 count·onclick이 이전 realm의 것으로 남는다). .show도 초기화.
+    for (const b of CFG.blocks) {
+      const ind = indicatorOf(b.key, b.count);
+      ind.classList.remove("show");
+      if (!anchorOf(b.key)) ind.style.display = "none";
+    }
+
     const railTop = railCol.getBoundingClientRect().top + P.scrollY;
     const entries = [];
     for (const b of CFG.blocks) {
       const wrap = wrapOf(b.key), anchor = anchorOf(b.key);
       if (!wrap || !anchor) continue;
-      let state = P.__capState[b.key] || (b.count > 0 ? "collapsed" : "hidden");
-      if (state === "expanded" && P.__lastOpen !== b.key) state = "collapsed";
+      let state = P.__capState[b.key] || "closed";
+      if (state === "expanded" && P.__lastOpen !== b.key) {
+        // 렌더 상태와 저장 상태가 갈라지면 chevron이 첫 클릭에 무반응이 된다 —
+        // 강등 시 저장 상태도 함께 정규화한다
+        state = "collapsed";
+        P.__capState[b.key] = "collapsed";
+      }
       const top = Math.max(0, anchor.getBoundingClientRect().top + P.scrollY - railTop);
       entries.push({ key: b.key, wrap, top, state, count: b.count });
     }
+
+    // 충돌 sweep: 위에서 아래로, 펼친 카드가 우선권. 이미 점유된 구간과 겹치는
+    // 카드는 닫힘(인디케이터만)으로 강등한다 — collapsed끼리의 겹침도 처리.
     const open = entries.find((e) => e.state === "expanded");
+    let openBottom = null, openTop = null;
     if (open) {
       prep(open);
-      const oTop = open.top, oBot = open.top + open.wrap.offsetHeight;
-      for (const e of entries) {
-        if (e === open || e.state === "hidden" || e.state === "mini") continue;
-        // 접기 높이 기준으로도 펼친 캡션과 겹치면 완전 접기(배지)로 전환
-        if (e.top < oBot && e.top + H_COLLAPSED + 30 > oTop) e.state = "mini";
-      }
+      openTop = open.top;
+      openBottom = open.top + open.wrap.offsetHeight;
+    }
+    const cardH = (e) => e.state === "expanded" ? (openBottom - openTop) : H_COLLAPSED + 30;
+    let lastBottom = -1;
+    for (const e of entries.slice().sort((a, b) => a.top - b.top)) {
+      if (e.state !== "collapsed" && e.state !== "expanded") continue;
+      if (e === open) { lastBottom = Math.max(lastBottom, openBottom); continue; }
+      const h = H_COLLAPSED + 30;
+      const clashesOpen = open && e.top < openBottom && e.top + h > openTop;
+      const clashesPrev = e.top < lastBottom;
+      if (clashesOpen || clashesPrev) { e.state = "closed"; continue; }
+      lastBottom = Math.max(lastBottom, e.top + h);
     }
     for (const e of entries) prep(e);
   }
 
-  function buildIcons() {
-    D.querySelectorAll(".cap-hover-icon").forEach((el) => {
-      const k = el.id.replace("cap-icon-", "");
-      if (!CFG.blocks.some((b) => b.key === k)) el.remove();
+  // 빈 블록의 인디케이터는 블록 호버 시에만 표시 — 존은 매번 라이브 계산
+  P.__capComputeZones = () => {
+    const mainRect = mainCol.getBoundingClientRect();
+    const railRect = railCol.getBoundingClientRect();
+    const anchors = CFG.blocks
+      .map((b) => ({ key: b.key, el: anchorOf(b.key) }))
+      .filter((a) => a.el)
+      .sort((a, b) => a.el.getBoundingClientRect().top - b.el.getBoundingClientRect().top);
+    return anchors.map((a, i) => {
+      const top = a.el.getBoundingClientRect().top + P.scrollY;
+      const bottom = i + 1 < anchors.length
+        ? anchors[i + 1].el.getBoundingClientRect().top + P.scrollY
+        : mainRect.bottom + P.scrollY;
+      return { top, bottom,
+               left: mainRect.left + P.scrollX,
+               right: railRect.left + P.scrollX + 60,   // 인디케이터 위까지 hover 유지
+               ind: D.getElementById("cap-ind-" + a.key) };
     });
-    // 시그널 전환 등으로 키가 바뀌면 이전 키의 배지가 DOM에 남는다 — 정리
-    D.querySelectorAll(".cap-mini-badge").forEach((el) => {
-      const k = el.id.replace("cap-badge-", "");
-      if (!CFG.blocks.some((b) => b.key === k)) el.remove();
-    });
-    for (const b of CFG.blocks) {
-      let icon = D.getElementById("cap-icon-" + b.key);
-      if (!icon) {
-        icon = D.createElement("div");
-        icon.id = "cap-icon-" + b.key;
-        icon.className = "cap-hover-icon";
-        icon.title = "캡션 남기기";
-        icon.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" '
-          + 'stroke="currentColor" stroke-width="2" stroke-linejoin="round">'
-          + '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
-        D.body.appendChild(icon);
-      }
-      const key = b.key;
-      icon.onclick = () => { P.__capState[key] = "expanded"; P.__lastOpen = key; layout(); };
-      icon.style.position = "absolute";
-    }
-    // 호버 존은 매번 라이브 계산: 앵커 y ~ 다음 앵커 y (마지막은 본문 하단), x는 본문 컬럼 범위
-    P.__capComputeZones = () => {
-      const mainRect = mainCol.getBoundingClientRect();
-      const anchors = CFG.blocks
-        .map((b2) => ({ key: b2.key, el: anchorOf(b2.key) }))
-        .filter((a) => a.el)
-        .sort((a, b2) => a.el.getBoundingClientRect().top - b2.el.getBoundingClientRect().top);
-      return anchors.map((a, i) => {
-        const top = a.el.getBoundingClientRect().top + P.scrollY;
-        const bottom = i + 1 < anchors.length
-          ? anchors[i + 1].el.getBoundingClientRect().top + P.scrollY
-          : mainRect.bottom + P.scrollY;
-        return { top, bottom,
-                 left: mainRect.left + P.scrollX, right: mainRect.right + P.scrollX,
-                 icon: D.getElementById("cap-icon-" + a.key) };
-      });
-    };
-    if (P.__capMoveHandler) {
-      try { P.removeEventListener("mousemove", P.__capMoveHandler); } catch (e) {}
-    }
-    P.__capMoveHandler = (ev) => {
-      const zones = P.__capComputeZones ? P.__capComputeZones() : [];
-      for (const z of zones) {
-        if (!z.icon) continue;
-        const inside = ev.pageY >= z.top && ev.pageY < z.bottom
-          && ev.pageX >= z.left && ev.pageX <= z.right + 34;
-        z.icon.style.left = (z.right - 26) + "px";
-        z.icon.style.top = (z.top + 2) + "px";
-        z.icon.classList.toggle("show", inside);
-      }
-    };
-    P.addEventListener("mousemove", P.__capMoveHandler);
+  };
+  if (P.__capMoveHandler) {
+    try { P.removeEventListener("mousemove", P.__capMoveHandler); } catch (e) {}
   }
+  P.__capMoveHandler = (ev) => {
+    const zones = P.__capComputeZones ? P.__capComputeZones() : [];
+    for (const z of zones) {
+      if (!z.ind || !z.ind.classList.contains("empty")) continue;
+      const inside = ev.pageY >= z.top && ev.pageY < z.bottom
+        && ev.pageX >= z.left && ev.pageX <= z.right;
+      z.ind.classList.toggle("show", inside);
+    }
+  };
+  P.addEventListener("mousemove", P.__capMoveHandler);
 
   function run() {
     layout();
-    buildIcons();
     if (CFG.focus) {
       const el = anchorOf(CFG.focus);
       if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -369,8 +374,6 @@ _CAPTION_LAYER_JS = r"""
   }
   setTimeout(run, 350);
   setTimeout(run, 1300);
-  // Plotly 로드·컴포저 높이 변화·expander·React 재조정 등 크기 변화를 감지해 재배치.
-  // 이전 realm의 observer는 disconnect 후 새로 등록한다.
   if (P.__capResizeObserver) {
     try { P.__capResizeObserver.disconnect(); } catch (e) {}
   }
