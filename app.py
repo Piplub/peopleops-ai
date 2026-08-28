@@ -19,7 +19,7 @@ from analytics.compare_cohort import ALLOWED_COHORTS
 from analytics.detect_signals import PRIORITY_LABEL_KO
 from analytics.pipeline import get_bundle, refresh_bundle
 from tools import followup as followup_tool
-from tools.captions import add_caption, list_for_block
+from tools.captions import add_caption, list_for_block, parse_mentions, split_quote
 from tools.chat_sessions import create_session, get_session, list_sessions, save_turn
 from tools.followup import STATUSES, add_note, load_followups, update_followup
 from tools.hr_analytics import analyze_team, compare_cohort
@@ -111,7 +111,7 @@ def _window_bounds(bundle):
 # ─────────────────────────────────────────────────────────────────────────────
 
 def caption_widget(screen: str, block_key: str, label: str):
-    """블록 단위 캡션/멘션/Agent 질문. 드래그한 문구는 인용란에 붙여넣는다."""
+    """블록 단위 캡션/Agent 질문. 마크다운 문법으로 인용('>')과 멘션('@이름')을 지원한다."""
     caps = list_for_block(block_key)
     profiles = load_profiles()
     with st.popover(f"💬 {len(caps)}" if caps else "💬", help=f"'{label}'에 캡션 남기기"):
@@ -119,7 +119,7 @@ def caption_widget(screen: str, block_key: str, label: str):
         for c in caps:
             st.markdown(f"**{display_name(c['author_id'])}** · {c['created_at'][:16]}")
             if c.get("quote"):
-                st.markdown(f"> {c['quote']}")
+                st.markdown("\n".join(f"> {line}" for line in c["quote"].splitlines()))
             st.markdown(c["text"])
             if c.get("mentions"):
                 st.caption("멘션: " + ", ".join("@" + display_name(m) for m in c["mentions"]))
@@ -128,22 +128,26 @@ def caption_widget(screen: str, block_key: str, label: str):
         # textarea blur가 먼저 rerun을 유발해 popover가 닫히며 클릭이 유실된다.
         # form은 입력을 배칭하므로 submit 클릭이 값과 함께 원자적으로 전달된다.
         with st.form(key=f"cf_{block_key}", clear_on_submit=True, border=False):
-            quote = st.text_input("인용 (드래그한 문구를 붙여넣기 — 선택)")
-            text = st.text_area("캡션 내용", height=70)
-            mentions = st.multiselect("멘션", [p["profile_id"] for p in profiles],
-                                      format_func=display_name)
+            raw = st.text_area(
+                "캡션 내용", height=110,
+                placeholder="> 드래그한 문구를 붙여넣으면 인용이 됩니다\n"
+                            "의견을 적고 @이름 으로 멘션하세요",
+                help="'>'로 시작하는 줄은 인용으로, '@이름'은 멘션으로 처리됩니다.")
+            st.caption("멘션 가능: " + " · ".join(f"@{p['name']}" for p in profiles))
             col_save, col_ask = st.columns(2)
             save_clicked = col_save.form_submit_button("캡션 저장")
             ask_clicked = col_ask.form_submit_button("🤖 Agent에게 질문")
         if save_clicked:
+            quote, text = split_quote(raw)
             if text.strip():
-                add_caption(screen, block_key, label, text,
-                            _current_profile_id(), mentions, quote)
+                add_caption(screen, block_key, label, text, _current_profile_id(),
+                            parse_mentions(raw, profiles), quote)
                 st.toast("캡션이 저장되었습니다.")
                 st.rerun()
             else:
-                st.toast("캡션 내용을 입력해 주세요.")
+                st.toast("캡션 내용을 입력해 주세요 ('>' 인용만으로는 저장되지 않습니다).")
         if ask_clicked:
+            quote, text = split_quote(raw)
             st.session_state["qa_panel"] = {"label": label, "quote": (quote or text).strip()}
             st.session_state["qa_messages"] = []
             st.session_state["qa_history"] = []
@@ -781,10 +785,22 @@ def main():
     render_screen = renderers.get(screen, render_overview)
 
     if st.session_state.get("qa_panel"):
+        # 패널을 sticky로 고정: 사용자가 화면 아래쪽 블록에서 질문해도
+        # 패널이 페이지 최상단이 아니라 현재 보고 있는 위치 옆에 나타난다.
+        st.markdown("""<style>
+            div[data-testid="stColumn"]:has(div.qa-panel-anchor) {
+                position: sticky;
+                top: 3.5rem;
+                align-self: flex-start;
+                max-height: calc(100vh - 5rem);
+                overflow-y: auto;
+            }
+        </style>""", unsafe_allow_html=True)
         main_col, panel_col = st.columns([0.62, 0.38], gap="large")
         with main_col:
             render_screen(bundle)
         with panel_col:
+            st.markdown('<div class="qa-panel-anchor"></div>', unsafe_allow_html=True)
             with st.container(border=True):
                 render_qa_panel()
     else:

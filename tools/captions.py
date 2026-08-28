@@ -40,6 +40,33 @@ def list_for_block(block_key: str) -> list[dict]:
     return [c for c in load_captions() if c["block_key"] == block_key]
 
 
+def split_quote(raw: str) -> tuple[str, str]:
+    """마크다운 인용 문법 분리: '>'로 시작하는 줄은 인용, 나머지는 본문."""
+    quote_lines, body_lines = [], []
+    for line in raw.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith(">"):
+            quote_lines.append(stripped[1:].strip())
+        else:
+            body_lines.append(line)
+    return "\n".join(quote_lines).strip(), "\n".join(body_lines).strip()
+
+
+def parse_mentions(raw: str, profiles: list[dict]) -> list[str]:
+    """본문 안의 '@이름'을 프로필과 매칭한다.
+
+    긴 이름부터 매칭하고, 매칭된 토큰은 제거해 짧은 이름이 접두 부분에
+    오탐되지 않게 한다 (예: '@HR 팀장'이 '@HR'로도 잡히는 문제 방지)."""
+    mentions = []
+    remaining = raw
+    for p in sorted(profiles, key=lambda x: -len(x["name"])):
+        token = f"@{p['name']}"
+        if token in remaining:
+            mentions.append(p["profile_id"])
+            remaining = remaining.replace(token, "")
+    return mentions
+
+
 def add_caption(screen: str, block_key: str, block_label: str, text: str,
                 author_id: str, mentions: list[str] | None = None,
                 quote: str = "") -> dict:

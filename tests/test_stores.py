@@ -37,6 +37,30 @@ def test_captions_roundtrip(tmp_path, monkeypatch):
     json.dumps(found, ensure_ascii=False)
 
 
+def test_split_quote_markdown_syntax():
+    from tools.captions import split_quote
+    raw = "> 최근 4주 평균 8.9h\n> 인원 14 → 13\n이 변화 배경 확인 필요\n@HR 팀장 확인 부탁드립니다"
+    quote, text = split_quote(raw)
+    assert quote == "최근 4주 평균 8.9h\n인원 14 → 13"
+    assert "이 변화 배경 확인 필요" in text and ">" not in text
+    assert split_quote("인용 없는 본문") == ("", "인용 없는 본문")
+    assert split_quote("> 인용만 있음") == ("인용만 있음", "")
+
+
+def test_parse_mentions_at_syntax():
+    from tools.captions import parse_mentions
+    profiles = [{"profile_id": "P001", "name": "HR 담당자"},
+                {"profile_id": "P002", "name": "HR 팀장"},
+                {"profile_id": "P003", "name": "HR"}]        # 짧은 이름과 겹침
+    raw = "@HR 팀장 확인 부탁드립니다. @HR 담당자 참고."
+    found = parse_mentions(raw, profiles)
+    assert set(found) == {"P001", "P002"}
+    assert "P003" not in found            # 접두 이름('HR') 오탐 방지
+    assert parse_mentions("멘션 없는 텍스트", profiles) == []
+    assert parse_mentions("@HR 팀장", profiles) == ["P002"]
+    assert parse_mentions("@HR 단독 멘션", profiles) == ["P003"]
+
+
 def test_chat_sessions_roundtrip(tmp_path, monkeypatch):
     from tools import chat_sessions as cs
     monkeypatch.setattr(cs, "SESSIONS_PATH", tmp_path / "chat_sessions.json")
