@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /></head>
+<body>
+<script>
+// 브라우저 뒤로/앞으로 가기 동기화.
+//
+// Streamlit은 st.query_params 변경 시 history entry를 push하지만,
+// 사용자가 뒤로/앞으로 가기를 눌러 popstate가 발생해도 스크립트를
+// 다시 실행하지 않는다 → 주소만 바뀌고 화면은 그대로가 된다.
+// 이 컴포넌트는 부모 창의 popstate를 감지해 현재 query string을
+// 컴포넌트 값으로 보내 rerun을 일으키고, 파이썬 쪽이 URL을 적용한다.
+(function () {
+  function send(type, data) {
+    window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data), "*");
+  }
+  send("streamlit:componentReady", { apiVersion: 1 });
+  send("streamlit:setFrameHeight", { height: 0 });
+
+  window.parent.addEventListener("popstate", function () {
+    send("streamlit:setComponentValue", {
+      dataType: "json",
+      value: { search: window.parent.location.search, nonce: Date.now() },
+    });
+  });
+})();
+</script>
+</body>
+</html>

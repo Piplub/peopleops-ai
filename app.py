@@ -36,6 +36,8 @@ from tools.profiles import (AGENT_PROFILE, avatar_of, create_profile, display_na
 _APP_ROOT = Path(__file__).resolve().parent
 _mention_input = components.declare_component(
     "mention_input", path=str(_APP_ROOT / "components" / "mention_input"))
+_history_sync = components.declare_component(
+    "history_sync", path=str(_APP_ROOT / "components" / "history_sync"))
 
 # 검증된 기본 팔레트 (dataviz reference palette, light mode)
 C_SERIES1 = "#2a78d6"
@@ -119,6 +121,149 @@ def _window_bounds(bundle):
 # 캡션(💬) + 부분 질문(우측 패널)
 # ─────────────────────────────────────────────────────────────────────────────
 
+# 캡션 레이어 JS — parent DOM에서 카드 배치/접기/호버 아이콘/겹침을 제어한다.
+_CAPTION_LAYER_JS = r"""
+(function () {
+  const P = window.parent, D = P.document;
+  P.__capState = P.__capState || {};      // key -> "expanded" | "collapsed" | "hidden" (사용자 의도)
+  if (CFG.focus) { P.__capState[CFG.focus] = "expanded"; P.__lastOpen = CFG.focus; }
+
+  if (!D.getElementById("cap-layer-style")) {
+    const s = D.createElement("style");
+    s.id = "cap-layer-style";
+    s.textContent = [
+      ".cap-ctrl{position:absolute;top:4px;right:8px;cursor:pointer;font-size:15px;",
+      "line-height:1;color:#8a8984;z-index:9;user-select:none;padding:3px 5px;}",
+      ".cap-ctrl:hover{color:#555;}",
+      ".cap-hover-icon{position:absolute;width:26px;height:26px;display:flex;align-items:center;",
+      "justify-content:center;border-radius:6px;cursor:pointer;color:#8a8984;opacity:0;",
+      "transition:opacity .18s ease;z-index:50;}",
+      ".cap-hover-icon.show{opacity:1;}",
+      ".cap-hover-icon:hover{background:rgba(128,128,128,.15);color:#555;}",
+      ".cap-abs{transition:max-height .25s ease;}",
+    ].join("");
+    D.head.appendChild(s);
+  }
+
+  const railMarker = D.querySelector(".caption-rail-marker");
+  if (!railMarker) return;
+  const railCol = railMarker.closest('[data-testid="stColumn"]');
+  const mainCol = railCol.parentElement.querySelector('[data-testid="stColumn"]');
+  railCol.style.position = "relative";
+  const H_COLLAPSED = 150, H_MINI = 34;
+
+  const wrapOf = (k) => {
+    const m = D.querySelector('.cap-wrap-marker[data-key="' + k + '"]');
+    return m ? m.closest('[data-testid="stLayoutWrapper"]') : null;
+  };
+  const anchorOf = (k) => D.getElementById("anchor-" + k);
+
+  function prep(wrap, state, top) {
+    wrap.classList.add("cap-abs");
+    wrap.style.position = "absolute";
+    wrap.style.left = "0";
+    wrap.style.right = "6px";
+    wrap.style.top = top + "px";
+    wrap.style.overflow = "hidden";
+    wrap.style.display = state === "hidden" ? "none" : "block";
+    wrap.style.maxHeight = state === "expanded" ? "2000px"
+                          : state === "mini" ? H_MINI + "px" : H_COLLAPSED + "px";
+    let c = wrap.querySelector(".cap-ctrl");
+    if (!c) { c = D.createElement("div"); c.className = "cap-ctrl"; wrap.appendChild(c); }
+    c.textContent = state === "expanded" ? "︿" : "﹀";   // ︿ / ﹀
+    c.onclick = (ev) => {
+      ev.stopPropagation();
+      const key = wrap.querySelector(".cap-wrap-marker").dataset.key;
+      if (P.__capState[key] === "expanded") {
+        P.__capState[key] = "collapsed";
+        if (P.__lastOpen === key) P.__lastOpen = null;
+      } else { P.__capState[key] = "expanded"; P.__lastOpen = key; }
+      layout();
+    };
+  }
+
+  function layout() {
+    const railTop = railCol.getBoundingClientRect().top + P.scrollY;
+    const entries = [];
+    for (const b of CFG.blocks) {
+      const wrap = wrapOf(b.key), anchor = anchorOf(b.key);
+      if (!wrap || !anchor) continue;
+      let state = P.__capState[b.key] || (b.count > 0 ? "collapsed" : "hidden");
+      // '가장 최근에 연' 캡션만 펼침 유지
+      if (state === "expanded" && P.__lastOpen !== b.key) state = "collapsed";
+      const top = Math.max(0, anchor.getBoundingClientRect().top + P.scrollY - railTop);
+      entries.push({ key: b.key, wrap, top, state });
+    }
+    const open = entries.find((e) => e.state === "expanded");
+    if (open) {
+      prep(open.wrap, "expanded", open.top);
+      const oTop = open.top, oBot = open.top + open.wrap.scrollHeight;
+      for (const e of entries) {
+        if (e === open || e.state === "hidden") continue;
+        // 접기 높이 기준으로도 겹치면 완전 접기(mini)
+        if (e.top < oBot && e.top + H_COLLAPSED > oTop) e.state = "mini";
+      }
+    }
+    for (const e of entries) prep(e.wrap, e.state, e.top);
+  }
+
+  function buildIcons() {
+    D.querySelectorAll(".cap-hover-icon").forEach((el) => {
+      const k = el.id.replace("cap-icon-", "");
+      if (!CFG.blocks.some((b) => b.key === k)) el.remove();
+    });
+    const mainRect = mainCol.getBoundingClientRect();
+    const anchors = CFG.blocks
+      .map((b) => ({ key: b.key, el: anchorOf(b.key) }))
+      .filter((a) => a.el)
+      .sort((a, b2) => a.el.getBoundingClientRect().top - b2.el.getBoundingClientRect().top);
+    const zones = [];
+    anchors.forEach((a, i) => {
+      const top = a.el.getBoundingClientRect().top + P.scrollY;
+      const bottom = i + 1 < anchors.length
+        ? anchors[i + 1].el.getBoundingClientRect().top + P.scrollY : top + 400;
+      let icon = D.getElementById("cap-icon-" + a.key);
+      if (!icon) {
+        icon = D.createElement("div");
+        icon.id = "cap-icon-" + a.key;
+        icon.className = "cap-hover-icon";
+        icon.title = "캡션 남기기";
+        icon.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" '
+          + 'stroke="currentColor" stroke-width="2" stroke-linejoin="round">'
+          + '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+        D.body.appendChild(icon);
+      }
+      icon.onclick = () => { P.__capState[a.key] = "expanded"; P.__lastOpen = a.key; layout(); };
+      icon.style.position = "absolute";
+      icon.style.left = (mainRect.right + P.scrollX - 30) + "px";
+      icon.style.top = (top + 2) + "px";
+      zones.push({ top, bottom, icon });
+    });
+    P.__capZones = zones;
+    if (!P.__capMoveBound) {
+      P.__capMoveBound = true;
+      P.addEventListener("mousemove", (ev) => {
+        (P.__capZones || []).forEach((z) =>
+          z.icon.classList.toggle("show", ev.pageY >= z.top && ev.pageY < z.bottom));
+      });
+    }
+  }
+
+  function run() {
+    layout();
+    buildIcons();
+    if (CFG.focus) {
+      const el = anchorOf(CFG.focus);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+  setTimeout(run, 350);
+  setTimeout(run, 1300);      // 컴포넌트 iframe 높이 안정화 이후 재배치
+  P.addEventListener("resize", layout);
+})();
+"""
+
+
 def _mention_members() -> list[dict]:
     """멘션 드롭다운 대상: 모든 프로필 + Agent 가상 멤버."""
     members = [{"id": p["profile_id"], "name": p["name"], "avatar": p.get("avatar") or "🙂"}
@@ -135,6 +280,21 @@ def _mention_targets() -> list[dict]:
 def _author_icon(profile_id: str) -> str:
     profile = get_profile(profile_id)
     return (profile or {}).get("avatar") or "🙂"
+
+
+def _chipify(text: str) -> str:
+    """멘션된 '@이름'을 코드 칩으로 감싸 멘션이 확정됐음을 표시한다.
+    (긴 이름 우선 + 토큰 치환으로 중첩 감싸기 방지)"""
+    targets = sorted(_mention_targets(), key=lambda p: -len(p["name"]))
+    tokens = {}
+    for i, p in enumerate(targets):
+        marker = f"\x00{i}\x00"
+        if f"@{p['name']}" in text:
+            text = text.replace(f"@{p['name']}", marker)
+            tokens[marker] = f"`@{p['name']}`"
+    for marker, chip in tokens.items():
+        text = text.replace(marker, chip)
+    return text
 
 
 def _agent_reply_to_caption(label: str, quote: str, text: str) -> str:
@@ -176,7 +336,7 @@ def _render_caption_item(c: dict, me: str):
                 f"{c['created_at'][:16]}{edited}")
     if c.get("quote"):
         st.markdown("\n".join(f"> {line}" for line in c["quote"].splitlines()))
-    st.markdown(c["text"])
+    st.markdown(_chipify(c["text"]))
     if c.get("mentions"):
         st.caption("멘션: " + ", ".join("@" + display_name(m) for m in c["mentions"]))
     if c["author_id"] == me:                     # 본인 작성분만 수정/삭제 가능
@@ -213,28 +373,50 @@ def _handle_caption_save(screen: str, block_key: str, label: str, raw: str, me: 
     st.rerun()
 
 
-def caption_widget(screen: str, block_key: str, label: str):
-    """블록 단위 캡션 스레드 (노션식): '>' 인용, '@' 멘션 자동완성, @Agent 답글,
-    본인 캡션 수정/삭제. 입력은 커스텀 컴포넌트라 popover blur race가 없다."""
-    caps = list_for_block(block_key)
+def caption_anchor(block_key: str):
+    """캡션을 달 수 있는 블록의 위치 표식 (레일 정렬·호버 아이콘·스크롤 기준)."""
+    st.markdown(f'<span id="anchor-{block_key}" class="cap-anchor" '
+                f'data-key="{block_key}"></span>', unsafe_allow_html=True)
+
+
+def caption_rail(screen: str, blocks: list[tuple[str, str]]):
+    """우측 캡션 레일: 블록별 스레드 카드. 위치·접기/펼치기·겹침은 JS 레이어가 제어."""
     me = _current_profile_id()
-    # 수신함에서 이동해 올 때 스크롤할 앵커
-    st.markdown(f'<span id="anchor-{block_key}"></span>', unsafe_allow_html=True)
-    with st.popover(f"💬 {len(caps)}" if caps else "💬", help=f"'{label}'에 캡션 남기기"):
-        st.caption(f"**{label}** 에 대한 캡션")
-        for c in caps:
-            _render_caption_item(c, me)
-        value = _mention_input(
-            members=_mention_members(),
-            placeholder=("> 드래그한 문구를 붙여넣으면 인용이 됩니다.\n"
-                         "@ 를 입력해 멘션하세요. @Agent 멘션 시 Agent가 확인 후 답글을 남깁니다."),
-            hint="'>' 줄 = 인용 · '@' = 멘션 검색 · @Agent = 질문/요청",
-            key=f"mc_{block_key}", default=None)
-        if value and value.get("action") == "save":
-            nonce_key = f"mc_nonce_{block_key}"
-            if st.session_state.get(nonce_key) != value["nonce"]:
-                st.session_state[nonce_key] = value["nonce"]
-                _handle_caption_save(screen, block_key, label, value["text"], me)
+    st.markdown('<span class="caption-rail-marker"></span>', unsafe_allow_html=True)
+    for key, label in blocks:
+        caps = list_for_block(key)
+        with st.container(border=True):
+            st.markdown(f'<span class="cap-wrap-marker" data-key="{key}"></span>'
+                        f'<div class="cap-head">💬 <b>{label}</b> · {len(caps)}</div>',
+                        unsafe_allow_html=True)
+            for c in caps:
+                _render_caption_item(c, me)
+            value = _mention_input(
+                members=_mention_members(),
+                placeholder=("> 인용문 붙여넣기 · @ 멘션 검색\n"
+                             "@Agent 멘션 시 Agent가 확인 후 답글을 남깁니다."),
+                hint="'>' 줄 = 인용 · '@' = 멘션 · @Agent = 질문/요청",
+                key=f"mc_{key}", default=None)
+            if value and value.get("action") == "save":
+                nonce_key = f"mc_nonce_{key}"
+                if st.session_state.get(nonce_key) != value["nonce"]:
+                    st.session_state[nonce_key] = value["nonce"]
+                    _handle_caption_save(screen, key, label, value["text"], me)
+
+
+def caption_layer(blocks: list[tuple[str, str]]):
+    """parent DOM을 제어하는 캡션 레이어:
+    - 스레드 카드를 해당 블록 앵커의 y 위치에 절대 배치 (내용만큼만 공간 차지)
+    - 블록 호버 시 단색 캡션 아이콘 표시, 클릭으로 스레드 열기
+    - 접기(150px)/펼치기 chevron(︿/﹀), 완전 접기(헤더만)
+    - 겹침: 가장 최근에 연 캡션을 펼치고, 접기 높이로도 겹치는 캡션은 완전 접기"""
+    import json as _json
+    config = {
+        "blocks": [{"key": k, "count": len(list_for_block(k))} for k, _ in blocks],
+        "focus": st.session_state.get("goto_block"),
+    }
+    components.html("<script>const CFG = " + _json.dumps(config) + ";\n" + _CAPTION_LAYER_JS
+                    + "</script>", height=0)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -380,9 +562,6 @@ def render_overview(bundle):
     lv_recent = recent["leave_days_sum"].sum() / recent["person_days"].sum() * 100
     lv_base = base["leave_days_sum"].sum() / base["person_days"].sum() * 100
 
-    kpi_head, kpi_cap = st.columns([6, 1])
-    with kpi_cap:
-        caption_widget(SCREEN_OVERVIEW, "overview_kpi", "KPI 지표")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("재직 인원 (마지막 주)", f"{int(cw.iloc[-1]['headcount'])}명")
     c2.metric("주당 평균 초과근무 (최근 4주)", f"{ot_recent:.1f}h",
@@ -399,33 +578,62 @@ def render_overview(bundle):
             st.rerun()
     st.caption("priority는 위험도가 아니라 **HR 검토 우선순위**입니다.")
 
+    # 카드 전체가 클릭 대상: 안의 버튼을 투명 오버레이로 늘려 덮는다.
+    # 호버 시 배경색이 서서히(0.3s ease) 진해진다 — 테마에 따라 흰/검 반투명.
+    try:
+        theme_type = st.context.theme.type or "light"
+    except Exception:
+        theme_type = "light"
+    hover_rgba = "rgba(255,255,255,0.07)" if theme_type == "dark" else "rgba(0,0,0,0.05)"
+    # 주의: 이 Streamlit 버전은 bordered container가 stLayoutWrapper로 렌더된다.
+    # :has()를 직계 자식 체인으로 한정해 조상 wrapper가 함께 매칭되는 것을 막는다.
+    card_sel = ('div[data-testid="stLayoutWrapper"]:has(> div[data-testid="stVerticalBlock"] '
+                '> div[data-testid="stElementContainer"] > div[data-testid="stMarkdown"] '
+                '.signal-card-marker)')
+    st.markdown(f"""<style>
+    {card_sel} {{
+        position: relative; cursor: pointer;
+        transition: background-color .3s ease;
+    }}
+    {card_sel}:hover {{
+        background-color: {hover_rgba};
+    }}
+    /* absolute의 기준이 되는 positioned 조상이 stElementContainer(자체 relative)라서
+       stButton이 아니라 그 컨테이너를 카드 전체로 늘려야 오버레이가 된다 */
+    {card_sel} div[data-testid="stElementContainer"]:has(> div[data-testid="stButton"]) {{
+        position: absolute; inset: 0; z-index: 5; margin: 0;
+        width: 100% !important; height: 100% !important;   /* inline width 지정을 무력화 */
+    }}
+    {card_sel} div[data-testid="stElementContainer"]:has(> div[data-testid="stButton"])
+        :is(div, button) {{
+        width: 100%; height: 100%;
+    }}
+    {card_sel} div[data-testid="stButton"] button {{
+        opacity: 0; display: block;
+    }}
+    </style>""", unsafe_allow_html=True)
+
     for s in bundle.signals:
         with st.container(border=True):
-            left, right = st.columns([5, 1])
-            with left:
-                st.markdown(f"{priority_chip(s.priority)} — **{s.target} · {s.name_ko}**",
-                            unsafe_allow_html=True)
-                for reason in s.detection_reasons[:2]:
-                    st.caption(f"· {reason}")
-            with right:
-                if st.button("상세 분석", key=f"detail_{s.signal_id}"):
-                    st.session_state["selected_signal_id"] = s.signal_id
-                    st.session_state["nav_target"] = SCREEN_SIGNAL
-                    st.rerun()
-                caption_widget(SCREEN_OVERVIEW, f"card_{s.signal_id}",
-                               f"{s.target} {s.name_ko} 카드")
+            st.markdown(f'<span class="signal-card-marker"></span>'
+                        f'<span id="anchor-card_{s.signal_id}"></span>',
+                        unsafe_allow_html=True)
+            st.markdown(f"{priority_chip(s.priority)} — **{s.target} · {s.name_ko}**",
+                        unsafe_allow_html=True)
+            for reason in s.detection_reasons[:2]:
+                st.caption(f"· {reason}")
+            if st.button("상세 분석", key=f"detail_{s.signal_id}"):
+                st.session_state["selected_signal_id"] = s.signal_id
+                st.session_state["nav_target"] = SCREEN_SIGNAL
+                st.rerun()
 
     dq = bundle.clean.dq_report
     if dq.issues:
         with st.container(border=True):
-            left, right = st.columns([5, 1])
-            with left:
-                st.markdown(f"{priority_chip('DATA_QUALITY')} — **데이터 품질 이슈 {len(dq.issues)}건**",
-                            unsafe_allow_html=True)
-                st.caption("오류 가능성이 있는 기록은 신호 계산에서 제외되었습니다. "
-                           "데이터 오류는 HR 리스크로 해석하지 않습니다.")
-            with right:
-                caption_widget(SCREEN_OVERVIEW, "dq_card", "데이터 품질 이슈")
+            st.markdown(f"{priority_chip('DATA_QUALITY')} — **데이터 품질 이슈 {len(dq.issues)}건**",
+                        unsafe_allow_html=True)
+            st.caption("오류 가능성이 있는 기록은 신호 계산에서 제외되었습니다. "
+                       "데이터 오류는 HR 리스크로 해석하지 않습니다.")
             with st.expander("이슈 목록"):
                 st.dataframe([i.to_dict() for i in dq.issues], width="stretch")
 
@@ -439,11 +647,9 @@ def render_overview(bundle):
                          "leave_day_rate": "연차 사용일", "late_count": "지각"}
         cohort_labels = {"team": "팀", "job_family": "직군",
                          "tenure_group": "재직기간", "job_level": "직급"}
-        col_m, col_c, col_cap = st.columns([3, 3, 1])
+        col_m, col_c = st.columns(2)
         metric = col_m.selectbox("지표", list(metric_labels), format_func=metric_labels.get)
         cohort = col_c.selectbox("비교 축", ALLOWED_COHORTS, format_func=cohort_labels.get)
-        with col_cap:
-            caption_widget(SCREEN_OVERVIEW, "eda_block", "탐색 분석(Cohort 비교)")
         result = compare_cohort(metric, cohort)
         st.caption(f"{result['period']} · {result['value_definition']} · "
                    f"전사 평균 {result['company_avg']}")
@@ -546,27 +752,28 @@ def render_signal_analysis(bundle):
     st.markdown(f"{priority_chip(signal.priority)} — **{signal.target} · {signal.name_ko}** "
                 f"(`{signal.signal_id}`)", unsafe_allow_html=True)
 
-    reason_l, reason_r = st.columns([6, 1])
-    with reason_r:
-        caption_widget(SCREEN_SIGNAL, f"reasons_{signal.signal_id}",
-                       f"{signal.target} 탐지·우선순위 근거")
-    with reason_l:
+    # 본문(좌) + 캡션 레일(우) — 캡션은 블록 옆 빈 공간에 뜬다 (노션식)
+    blocks = [
+        (f"reasons_{signal.signal_id}", f"{signal.target} 탐지·우선순위 근거"),
+        (f"chart_{signal.signal_id}", f"{signal.target} 추이 차트"),
+        (f"evidence_{signal.signal_id}", f"{signal.target} Evidence Pack"),
+    ]
+    main_col, rail_col = st.columns([0.68, 0.32], gap="medium")
+
+    with main_col:
+        caption_anchor(blocks[0][0])
         st.markdown("**탐지 근거** (일반화된 rule 기준, threshold는 synthetic demo 가정)")
         for r in signal.detection_reasons:
             st.markdown(f"- {r}")
         st.markdown("**검토 우선순위 근거**")
         for r in signal.priority_reasons:
             st.markdown(f"- {r}")
-    if signal.dq_warnings:
-        for w in signal.dq_warnings:
-            st.warning(w)
+        if signal.dq_warnings:
+            for w in signal.dq_warnings:
+                st.warning(w)
 
-    flat = signal.evidence_flat()
-    chart_l, chart_r = st.columns([6, 1])
-    with chart_r:
-        caption_widget(SCREEN_SIGNAL, f"chart_{signal.signal_id}",
-                       f"{signal.target} 추이 차트")
-    with chart_l:
+        flat = signal.evidence_flat()
+        caption_anchor(blocks[1][0])
         if signal.unit == "team" and signal.metric == "overtime_avg":
             st.plotly_chart(team_trend_chart(bundle, signal.target, "overtime_avg",
                                              "주당 초과근무(h)", flat["baseline_avg"]),
@@ -580,59 +787,59 @@ def render_signal_analysis(bundle):
         elif signal.metric == "late_count":
             st.plotly_chart(lateness_chart(bundle, signal.target), width="stretch")
 
-    ev_l, ev_r = st.columns([6, 1])
-    with ev_r:
-        caption_widget(SCREEN_SIGNAL, f"evidence_{signal.signal_id}",
-                       f"{signal.target} Evidence Pack")
-    with ev_l:
+        caption_anchor(blocks[2][0])
         st.markdown("**Evidence Pack** (모든 수치는 Python 분석 엔진이 계산)")
-    scalar_items = [e for e in signal.evidence if not isinstance(e.value, list)]
-    st.dataframe([{"항목": e.label_ko, "값": e.value, "기간": e.period}
-                  for e in scalar_items], width="stretch")
-    with st.expander("분석 근거 보기 (provenance)"):
-        st.dataframe([{"key": e.key, "항목": e.label_ko, "값": str(e.value),
-                       "기간": e.period, "출처": e.source, "계산식": e.calculation}
-                      for e in signal.evidence], width="stretch")
-    with st.expander("주별 지표 표 (table view)"):
-        if signal.unit == "team":
-            st.dataframe(analyze_team(signal.target)["weekly_metrics"], width="stretch")
-        else:
-            day = bundle.metrics.company_day
-            st.dataframe(day.assign(date=day["date_dt"].astype(str))
-                         [["date", "present_count", "late_count", "teams_affected"]],
-                         width="stretch")
+        scalar_items = [e for e in signal.evidence if not isinstance(e.value, list)]
+        st.dataframe([{"항목": e.label_ko, "값": e.value, "기간": e.period}
+                      for e in scalar_items], width="stretch")
+        with st.expander("분석 근거 보기 (provenance)"):
+            st.dataframe([{"key": e.key, "항목": e.label_ko, "값": str(e.value),
+                           "기간": e.period, "출처": e.source, "계산식": e.calculation}
+                          for e in signal.evidence], width="stretch")
+        with st.expander("주별 지표 표 (table view)"):
+            if signal.unit == "team":
+                st.dataframe(analyze_team(signal.target)["weekly_metrics"], width="stretch")
+            else:
+                day = bundle.metrics.company_day
+                st.dataframe(day.assign(date=day["date_dt"].astype(str))
+                             [["date", "present_count", "late_count", "teams_affected"]],
+                             width="stretch")
 
-    st.markdown("**확인되지 않은 것** — 현재 데이터만으로 판단할 수 없는 영역")
-    for u in UNKNOWNS_BY_TYPE.get(signal.signal_type, []):
-        st.markdown(f"- {u}")
+        st.markdown("**확인되지 않은 것** — 현재 데이터만으로 판단할 수 없는 영역")
+        for u in UNKNOWNS_BY_TYPE.get(signal.signal_type, []):
+            st.markdown(f"- {u}")
 
-    with st.expander("관련 규정 (가상 사규)"):
-        policy = search_hr_policy(signal.name_ko)
-        if policy["results"]:
-            for r in policy["results"]:
+        with st.expander("관련 규정 (가상 사규)"):
+            policy = search_hr_policy(signal.name_ko)
+            if policy["results"]:
+                for r in policy["results"]:
+                    st.markdown(f"**{r['title']}**")
+                    st.markdown(r["content"])
+            else:
+                st.caption(policy.get("note", ""))
+
+        with st.expander("권장 확인 절차 (Investigation Playbook)"):
+            pb = search_investigation_playbook(signal.signal_type)
+            for r in pb["results"]:
                 st.markdown(f"**{r['title']}**")
                 st.markdown(r["content"])
-        else:
-            st.caption(policy.get("note", ""))
 
-    with st.expander("권장 확인 절차 (Investigation Playbook)"):
-        pb = search_investigation_playbook(signal.signal_type)
-        for r in pb["results"]:
-            st.markdown(f"**{r['title']}**")
-            st.markdown(r["content"])
+        st.divider()
+        if st.button("📝 이 신호에 대한 Follow-up 초안 생성"):
+            with st.spinner("초안 생성 중..."):
+                result = followup_tool.create_followup(signal.signal_id)
+            if "error" in result:
+                st.error(result["error"])
+            elif result.get("note"):
+                st.info(f"{result['note']} ({result['followup_id']})")
+            else:
+                st.success(f"AI 초안이 생성되었습니다: {result['followup_id']} "
+                           f"(모드: {result['generation_mode']}) — 자동 발송되지 않으며, "
+                           f"사이드바의 '{SCREEN_FOLLOWUP}'에서 인사담당자 검토가 필요합니다.")
 
-    st.divider()
-    if st.button("📝 이 신호에 대한 Follow-up 초안 생성"):
-        with st.spinner("초안 생성 중..."):
-            result = followup_tool.create_followup(signal.signal_id)
-        if "error" in result:
-            st.error(result["error"])
-        elif result.get("note"):
-            st.info(f"{result['note']} ({result['followup_id']})")
-        else:
-            st.success(f"AI 초안이 생성되었습니다: {result['followup_id']} "
-                       f"(모드: {result['generation_mode']}) — 자동 발송되지 않으며, "
-                       f"사이드바의 '{SCREEN_FOLLOWUP}'에서 인사담당자 검토가 필요합니다.")
+    with rail_col:
+        caption_rail(SCREEN_SIGNAL, blocks)
+    caption_layer(blocks)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -666,68 +873,71 @@ def render_followup_center(bundle):
     record = next(f for f in items if f["followup_id"] == fid)
     author_name = display_name(_current_profile_id())
 
-    # ── 페이지 헤더 + 속성 (Notion 데이터베이스식) ──────────────────────────
-    title_l, title_r = st.columns([6, 1])
-    with title_l:
+    # ── 페이지(좌) + 캡션 레일(우) — Notion 데이터베이스식 ──────────────────
+    blocks = [(f"fu_{fid}", record["title"])]
+    main_col, rail_col = st.columns([0.68, 0.32], gap="medium")
+
+    with main_col:
+        caption_anchor(blocks[0][0])
         title = st.text_input("제목", value=record["title"], key=f"title_{fid}")
-    with title_r:
-        caption_widget(SCREEN_FOLLOWUP, f"fu_{fid}", record["title"])
 
-    p1, p2, p3 = st.columns(3)
-    status = p1.selectbox("상태", STATUSES, index=STATUSES.index(record["status"]),
-                          key=f"status_{fid}")
-    p2.markdown(f"중요도 (관련 이슈의 검토 우선순위)  \n"
-                f"{priority_chip(record.get('priority', ''))}", unsafe_allow_html=True)
-    p3.markdown(f"관련 팀  \n**{record['target']}**")
-    p4, p5, p6 = st.columns(3)
-    p4.markdown(f"시작 날짜  \n**{record.get('start_date', '-')}**")
-    current_review = record.get("next_review_date")
-    review_date = p5.date_input(
-        "점검 날짜", value=date.fromisoformat(current_review) if current_review else None,
-        key=f"review_{fid}")
-    p6.markdown(f"관련 이슈  \n**{record['signal_name_ko']}**")
+        p1, p2, p3 = st.columns(3)
+        status = p1.selectbox("상태", STATUSES, index=STATUSES.index(record["status"]),
+                              key=f"status_{fid}")
+        p2.markdown(f"중요도 (관련 이슈의 검토 우선순위)  \n"
+                    f"{priority_chip(record.get('priority', ''))}", unsafe_allow_html=True)
+        p3.markdown(f"관련 팀  \n**{record['target']}**")
+        p4, p5, p6 = st.columns(3)
+        p4.markdown(f"시작 날짜  \n**{record.get('start_date', '-')}**")
+        current_review = record.get("next_review_date")
+        review_date = p5.date_input(
+            "점검 날짜", value=date.fromisoformat(current_review) if current_review else None,
+            key=f"review_{fid}")
+        p6.markdown(f"관련 이슈  \n**{record['signal_name_ko']}**")
 
-    # ── AI 초안 본문 ────────────────────────────────────────────────────────
-    mode_label = {"llm_assisted": "LLM-assisted",
-                  "template_fallback": "Template fallback"}.get(
-        record.get("generation_mode"), "-")
-    st.caption(f"AI 초안 ({mode_label}) · 수신 대상: {record['audience']} · "
-               f"생성: {record['created_at']}")
-    subject = st.text_input("메일 제목", value=record["subject"], key=f"subj_{fid}")
-    body = st.text_area("본문 (검토·수정 가능)", value=record["body"], height=180,
-                        key=f"body_{fid}")
-    st.markdown("**확인 질문**")
-    for i, q in enumerate(record["questions"], 1):
-        st.markdown(f"{i}. {q}")
-    st.caption(record["footer"])
+        mode_label = {"llm_assisted": "LLM-assisted",
+                      "template_fallback": "Template fallback"}.get(
+            record.get("generation_mode"), "-")
+        st.caption(f"AI 초안 ({mode_label}) · 수신 대상: {record['audience']} · "
+                   f"생성: {record['created_at']}")
+        subject = st.text_input("메일 제목", value=record["subject"], key=f"subj_{fid}")
+        body = st.text_area("본문 (검토·수정 가능)", value=record["body"], height=180,
+                            key=f"body_{fid}")
+        st.markdown("**확인 질문**")
+        for i, q in enumerate(record["questions"], 1):
+            st.markdown(f"{i}. {q}")
+        st.caption(record["footer"])
 
-    if st.button("💾 변경사항 저장", key=f"save_{fid}"):
-        result = update_followup(
-            fid, draft_text=body, subject=subject, title=title,
-            status=status if status != record["status"] else None,
-            next_review_date=review_date.isoformat() if review_date else "",
-            author=author_name)
-        if "error" in result:
-            st.error(result["error"])
-        else:
-            st.success("저장되었습니다.")
-            st.rerun()
+        if st.button("💾 변경사항 저장", key=f"save_{fid}"):
+            result = update_followup(
+                fid, draft_text=body, subject=subject, title=title,
+                status=status if status != record["status"] else None,
+                next_review_date=review_date.isoformat() if review_date else "",
+                author=author_name)
+            if "error" in result:
+                st.error(result["error"])
+            else:
+                st.success("저장되었습니다.")
+                st.rerun()
 
-    # ── 기록 로그 (작성자 표시) ─────────────────────────────────────────────
-    st.markdown("#### 기록")
-    for note in record.get("notes", []):
-        with st.container(border=True):
-            st.markdown(f"**{note['by']}** · {note['at'][:16]}")
-            st.markdown(note["text"])
-    with st.form(key=f"note_form_{fid}", clear_on_submit=True):
-        note_text = st.text_area("기록 추가 (확인 결과, 협의 내용 등)", height=80)
-        if st.form_submit_button("기록 추가") and note_text.strip():
-            add_note(fid, note_text, author=author_name)
-            st.rerun()
+        st.markdown("#### 기록")
+        for note in record.get("notes", []):
+            with st.container(border=True):
+                st.markdown(f"**{note['by']}** · {note['at'][:16]}")
+                st.markdown(note["text"])
+        with st.form(key=f"note_form_{fid}", clear_on_submit=True):
+            note_text = st.text_area("기록 추가 (확인 결과, 협의 내용 등)", height=80)
+            if st.form_submit_button("기록 추가") and note_text.strip():
+                add_note(fid, note_text, author=author_name)
+                st.rerun()
 
-    with st.expander("상태 변경 이력"):
-        for h in record["history"]:
-            st.caption(f"{h['at']} — {h['from'] or '생성'} → {h['to']} ({h['by']})")
+        with st.expander("상태 변경 이력"):
+            for h in record["history"]:
+                st.caption(f"{h['at']} — {h['from'] or '생성'} → {h['to']} ({h['by']})")
+
+    with rail_col:
+        caption_rail(SCREEN_FOLLOWUP, blocks)
+    caption_layer(blocks)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -849,6 +1059,26 @@ def render_sidebar(bundle):
                 _profile_dialog()
 
 
+def _apply_browser_navigation():
+    """브라우저 뒤로/앞으로 가기 동기화.
+
+    Streamlit은 query param 변경 시 history entry를 push하지만 popstate에는
+    스크립트를 재실행하지 않아 '주소만 바뀌고 화면은 그대로'가 된다.
+    history_sync 컴포넌트가 popstate에서 URL을 보내 rerun을 일으키면
+    여기서 그 URL을 세션 상태에 적용한다."""
+    value = _history_sync(key="history_sync", default=None)
+    if not value or st.session_state.get("_hist_nonce") == value.get("nonce"):
+        return
+    st.session_state["_hist_nonce"] = value["nonce"]
+    from urllib.parse import parse_qs
+    qs = parse_qs((value.get("search") or "").lstrip("?"))
+    slug = (qs.get("screen") or ["overview"])[0]
+    st.session_state["screen"] = _SCREEN_BY_SLUG.get(slug, SCREEN_OVERVIEW)
+    profile = (qs.get("profile") or [None])[0]
+    if profile:
+        st.session_state["profile_id"] = profile   # 사이드바 위젯 생성 전이라 안전
+
+
 def main():
     st.set_page_config(page_title="PeopleOps AI", page_icon="📊", layout="wide")
     _load_hosted_secrets()
@@ -856,6 +1086,7 @@ def main():
     if "nav_target" in st.session_state:
         set_screen(st.session_state.pop("nav_target"))
     restore_screen()
+    _apply_browser_navigation()
 
     bundle = get_bundle()
     render_sidebar(bundle)
