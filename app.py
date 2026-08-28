@@ -125,22 +125,35 @@ def _window_bounds(bundle):
 _CAPTION_LAYER_JS = r"""
 (function () {
   const P = window.parent, D = P.document;
-  P.__capState = P.__capState || {};      // key -> "expanded" | "collapsed" | "hidden" (사용자 의도)
+  P.__capState = P.__capState || {};   // key -> "expanded" | "collapsed" | "mini" | "hidden"
   if (CFG.focus) { P.__capState[CFG.focus] = "expanded"; P.__lastOpen = CFG.focus; }
 
-  if (!D.getElementById("cap-layer-style")) {
+  const old = D.getElementById("cap-layer-style");
+  if (old) old.remove();
+  if (!D.getElementById("cap-layer-style-v2")) {
     const s = D.createElement("style");
-    s.id = "cap-layer-style";
+    s.id = "cap-layer-style-v2";
     s.textContent = [
-      ".cap-ctrl{position:absolute;top:4px;right:8px;cursor:pointer;font-size:15px;",
-      "line-height:1;color:#8a8984;z-index:9;user-select:none;padding:3px 5px;}",
-      ".cap-ctrl:hover{color:#555;}",
+      // 하단 바: 생략 표시(⋯)와 접기/펼치기 기호 — 보이는 내용 아래, 아래 테두리 위
+      ".cap-bottom{position:absolute;left:1px;right:1px;bottom:1px;display:flex;align-items:center;",
+      "justify-content:center;gap:10px;height:24px;z-index:8;border-radius:0 0 8px 8px;}",
+      ".cap-ell{color:#8a8984;font-size:14px;letter-spacing:2px;line-height:1;}",
+      ".cap-chev{cursor:pointer;color:#8a8984;font-size:14px;line-height:1;padding:0 8px;user-select:none;}",
+      ".cap-chev:hover{color:#555;}",
+      // 우상단 완전 접기 기호
+      ".cap-min{position:absolute;top:4px;right:8px;cursor:pointer;color:#8a8984;",
+      "font-size:13px;font-weight:600;padding:2px 6px;user-select:none;z-index:9;}",
+      ".cap-min:hover{color:#555;}",
+      // 완전 접기 배지: 채워진 말풍선 + 개수만
+      ".cap-mini-badge{position:absolute;left:0;display:none;align-items:center;gap:6px;",
+      "color:#8a8984;cursor:pointer;padding:3px 9px;border-radius:12px;font-size:12.5px;z-index:8;}",
+      ".cap-mini-badge:hover{background:rgba(128,128,128,.15);color:#555;}",
       ".cap-hover-icon{position:absolute;width:26px;height:26px;display:flex;align-items:center;",
       "justify-content:center;border-radius:6px;cursor:pointer;color:#8a8984;opacity:0;",
       "transition:opacity .18s ease;z-index:50;}",
       ".cap-hover-icon.show{opacity:1;}",
       ".cap-hover-icon:hover{background:rgba(128,128,128,.15);color:#555;}",
-      ".cap-abs{transition:max-height .25s ease;}",
+      ".cap-abs{transition:top .2s ease;}",
     ].join("");
     D.head.appendChild(s);
   }
@@ -150,7 +163,7 @@ _CAPTION_LAYER_JS = r"""
   const railCol = railMarker.closest('[data-testid="stColumn"]');
   const mainCol = railCol.parentElement.querySelector('[data-testid="stColumn"]');
   railCol.style.position = "relative";
-  const H_COLLAPSED = 150, H_MINI = 34;
+  const H_COLLAPSED = 150;
 
   const wrapOf = (k) => {
     const m = D.querySelector('.cap-wrap-marker[data-key="' + k + '"]');
@@ -158,28 +171,105 @@ _CAPTION_LAYER_JS = r"""
   };
   const anchorOf = (k) => D.getElementById("anchor-" + k);
 
-  function prep(wrap, state, top) {
+  // 테두리를 그리는 요소를 찾는다 — 그 요소의 내부를 잘라야
+  // 접기 상태에서도 테두리가 줄어든 내용을 온전히 감싼다.
+  const boxOf = (wrap) => {
+    const bw = (el) => parseFloat(getComputedStyle(el).borderTopWidth) || 0;
+    if (bw(wrap) > 0) return wrap;
+    const inner = wrap.querySelector('[data-testid="stVerticalBlock"]');
+    if (inner && bw(inner) > 0) return inner;
+    return inner || wrap;
+  };
+
+  function ensureBits(wrap, key) {
+    const box = boxOf(wrap);
+    box.style.position = "relative";
+    let bar = box.querySelector(".cap-bottom");
+    if (!bar) {
+      bar = D.createElement("div");
+      bar.className = "cap-bottom";
+      bar.innerHTML = '<span class="cap-ell">⋯</span><span class="cap-chev"></span>';
+      box.appendChild(bar);
+      bar.querySelector(".cap-chev").addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (P.__capState[key] === "expanded") {
+          P.__capState[key] = "collapsed";
+          if (P.__lastOpen === key) P.__lastOpen = null;
+        } else { P.__capState[key] = "expanded"; P.__lastOpen = key; }
+        layout();
+      });
+    }
+    let minBtn = box.querySelector(".cap-min");
+    if (!minBtn) {
+      minBtn = D.createElement("div");
+      minBtn.className = "cap-min";
+      minBtn.textContent = "<";
+      minBtn.title = "완전 접기";
+      box.appendChild(minBtn);
+      minBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        P.__capState[key] = "mini";
+        if (P.__lastOpen === key) P.__lastOpen = null;
+        layout();
+      });
+    }
+    return { box, bar };
+  }
+
+  function badgeOf(key, count) {
+    let b = D.getElementById("cap-badge-" + key);
+    if (!b) {
+      b = D.createElement("div");
+      b.id = "cap-badge-" + key;
+      b.className = "cap-mini-badge";
+      b.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">'
+        + '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
+        + '<span class="cap-cnt"></span>';
+      railCol.appendChild(b);
+      b.addEventListener("click", () => {
+        P.__capState[key] = "expanded";
+        P.__lastOpen = key;
+        layout();
+      });
+    }
+    b.querySelector(".cap-cnt").textContent = count;
+    return b;
+  }
+
+  function prep(entry) {
+    const { wrap, key, state, top, count } = entry;
     wrap.classList.add("cap-abs");
     wrap.style.position = "absolute";
     wrap.style.left = "0";
     wrap.style.right = "6px";
     wrap.style.top = top + "px";
-    wrap.style.overflow = "hidden";
-    wrap.style.display = state === "hidden" ? "none" : "block";
-    wrap.style.maxHeight = state === "expanded" ? "2000px"
-                          : state === "mini" ? H_MINI + "px" : H_COLLAPSED + "px";
-    let c = wrap.querySelector(".cap-ctrl");
-    if (!c) { c = D.createElement("div"); c.className = "cap-ctrl"; wrap.appendChild(c); }
-    c.textContent = state === "expanded" ? "︿" : "﹀";   // ︿ / ﹀
-    c.onclick = (ev) => {
-      ev.stopPropagation();
-      const key = wrap.querySelector(".cap-wrap-marker").dataset.key;
-      if (P.__capState[key] === "expanded") {
-        P.__capState[key] = "collapsed";
-        if (P.__lastOpen === key) P.__lastOpen = null;
-      } else { P.__capState[key] = "expanded"; P.__lastOpen = key; }
-      layout();
-    };
+    const badge = badgeOf(key, count);
+    if (state === "hidden") { wrap.style.display = "none"; badge.style.display = "none"; return; }
+    if (state === "mini") {   // px로 자르지 않는다: 말풍선+개수 배지만
+      wrap.style.display = "none";
+      badge.style.display = "flex";
+      badge.style.top = top + "px";
+      return;
+    }
+    badge.style.display = "none";
+    wrap.style.display = "block";
+    wrap.style.maxHeight = "none";
+    wrap.style.overflow = "visible";
+    const { box, bar } = ensureBits(wrap, key);
+    bar.style.background = getComputedStyle(D.body).backgroundColor;
+    box.style.overflow = "hidden";
+    box.style.paddingBottom = "28px";
+    const chev = bar.querySelector(".cap-chev"), ell = bar.querySelector(".cap-ell");
+    if (state === "expanded") {
+      box.style.maxHeight = "none";
+      ell.style.display = "none";
+      chev.textContent = "︿";
+    } else {                   // collapsed: 내용은 잘리지만 테두리는 box를 온전히 감싼다
+      box.style.maxHeight = H_COLLAPSED + "px";
+      const overflowing = box.scrollHeight > H_COLLAPSED + 2;
+      ell.style.display = overflowing ? "inline" : "none";
+      chev.textContent = "﹀";
+    }
   }
 
   function layout() {
@@ -189,22 +279,21 @@ _CAPTION_LAYER_JS = r"""
       const wrap = wrapOf(b.key), anchor = anchorOf(b.key);
       if (!wrap || !anchor) continue;
       let state = P.__capState[b.key] || (b.count > 0 ? "collapsed" : "hidden");
-      // '가장 최근에 연' 캡션만 펼침 유지
       if (state === "expanded" && P.__lastOpen !== b.key) state = "collapsed";
       const top = Math.max(0, anchor.getBoundingClientRect().top + P.scrollY - railTop);
-      entries.push({ key: b.key, wrap, top, state });
+      entries.push({ key: b.key, wrap, top, state, count: b.count });
     }
     const open = entries.find((e) => e.state === "expanded");
     if (open) {
-      prep(open.wrap, "expanded", open.top);
-      const oTop = open.top, oBot = open.top + open.wrap.scrollHeight;
+      prep(open);
+      const oTop = open.top, oBot = open.top + open.wrap.offsetHeight;
       for (const e of entries) {
-        if (e === open || e.state === "hidden") continue;
-        // 접기 높이 기준으로도 겹치면 완전 접기(mini)
-        if (e.top < oBot && e.top + H_COLLAPSED > oTop) e.state = "mini";
+        if (e === open || e.state === "hidden" || e.state === "mini") continue;
+        // 접기 높이 기준으로도 펼친 캡션과 겹치면 완전 접기(배지)로 전환
+        if (e.top < oBot && e.top + H_COLLAPSED + 30 > oTop) e.state = "mini";
       }
     }
-    for (const e of entries) prep(e.wrap, e.state, e.top);
+    for (const e of entries) prep(e);
   }
 
   function buildIcons() {
@@ -228,9 +317,7 @@ _CAPTION_LAYER_JS = r"""
       icon.onclick = () => { P.__capState[key] = "expanded"; P.__lastOpen = key; layout(); };
       icon.style.position = "absolute";
     }
-    // 호버 존은 캐싱하지 않고 매번 라이브로 계산한다 — 차트 등 늦게 로드되는
-    // 요소가 레이아웃을 밀어도 어긋나지 않는다. 존 = 앵커 y ~ 다음 앵커 y
-    // (마지막 블록은 본문 컬럼 하단까지), x는 본문 컬럼 안쪽으로 제한.
+    // 호버 존은 매번 라이브 계산: 앵커 y ~ 다음 앵커 y (마지막은 본문 하단), x는 본문 컬럼 범위
     P.__capComputeZones = () => {
       const mainRect = mainCol.getBoundingClientRect();
       const anchors = CFG.blocks
@@ -272,8 +359,8 @@ _CAPTION_LAYER_JS = r"""
     }
   }
   setTimeout(run, 350);
-  setTimeout(run, 1300);      // 컴포넌트 iframe 높이 안정화 이후 재배치
-  P.addEventListener("resize", layout);
+  setTimeout(run, 1300);
+  P.addEventListener("resize", () => layout());
 })();
 """
 

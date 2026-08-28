@@ -62,8 +62,21 @@
   function send(type, data) {
     window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data), "*");
   }
+  // 높이는 반드시 '콘텐츠' 기준으로 잰다. documentElement.scrollHeight는 iframe
+  // 뷰포트를 포함하므로 setFrameHeight → 뷰포트 증가 → 재측정 증가의 무한
+  // 피드백 루프가 생긴다 (수십만 px까지 폭주). 같은 값 재전송도 막는다.
+  const wrapEl = document.getElementById("wrap");
+  let lastH = 0;
   function setHeight() {
-    send("streamlit:setFrameHeight", { height: document.documentElement.scrollHeight + 6 });
+    let h = wrapEl.scrollHeight + 12;
+    if (!dropdown.classList.contains("hidden")) {
+      h = Math.max(h, dropdown.offsetTop + dropdown.offsetHeight + 16);
+    }
+    h = Math.min(h, 640);
+    if (Math.abs(h - lastH) > 2) {
+      lastH = h;
+      send("streamlit:setFrameHeight", { height: h });
+    }
   }
 
   // ── Streamlit component protocol ─────────────────────────────────────────
