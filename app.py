@@ -124,19 +124,26 @@ def caption_widget(screen: str, block_key: str, label: str):
             if c.get("mentions"):
                 st.caption("멘션: " + ", ".join("@" + display_name(m) for m in c["mentions"]))
             st.markdown("---")
-        quote = st.text_input("인용 (드래그한 문구를 붙여넣기 — 선택)", key=f"cq_{block_key}")
-        text = st.text_area("캡션 내용", key=f"ct_{block_key}", height=70)
-        mentions = st.multiselect("멘션", [p["profile_id"] for p in profiles],
-                                  format_func=display_name, key=f"cm_{block_key}")
-        col_save, col_ask = st.columns(2)
-        if col_save.button("캡션 저장", key=f"cs_{block_key}"):
+        # form으로 묶는 이유: popover 안에서 텍스트 입력 직후 버튼을 클릭하면
+        # textarea blur가 먼저 rerun을 유발해 popover가 닫히며 클릭이 유실된다.
+        # form은 입력을 배칭하므로 submit 클릭이 값과 함께 원자적으로 전달된다.
+        with st.form(key=f"cf_{block_key}", clear_on_submit=True, border=False):
+            quote = st.text_input("인용 (드래그한 문구를 붙여넣기 — 선택)")
+            text = st.text_area("캡션 내용", height=70)
+            mentions = st.multiselect("멘션", [p["profile_id"] for p in profiles],
+                                      format_func=display_name)
+            col_save, col_ask = st.columns(2)
+            save_clicked = col_save.form_submit_button("캡션 저장")
+            ask_clicked = col_ask.form_submit_button("🤖 Agent에게 질문")
+        if save_clicked:
             if text.strip():
                 add_caption(screen, block_key, label, text,
                             _current_profile_id(), mentions, quote)
+                st.toast("캡션이 저장되었습니다.")
                 st.rerun()
             else:
-                st.warning("내용을 입력해 주세요.")
-        if col_ask.button("🤖 Agent에게 질문", key=f"ca_{block_key}"):
+                st.toast("캡션 내용을 입력해 주세요.")
+        if ask_clicked:
             st.session_state["qa_panel"] = {"label": label, "quote": (quote or text).strip()}
             st.session_state["qa_messages"] = []
             st.session_state["qa_history"] = []
