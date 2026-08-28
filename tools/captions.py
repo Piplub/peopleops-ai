@@ -79,9 +79,63 @@ def add_caption(screen: str, block_key: str, block_label: str, text: str,
         "quote": quote.strip(),
         "text": text.strip(),
         "author_id": author_id,
-        "mentions": mentions or [],          # profile_id 목록
+        "mentions": mentions or [],          # profile_id 목록 ("AGENT" 포함 가능)
+        "read_by": [],                       # 수신함 읽음 처리 (멘션된 프로필 기준)
+        "edited_at": None,
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }
     items.append(record)
     _save(items)
     return record
+
+
+def update_caption(caption_id: str, author_id: str, text: str | None = None,
+                   quote: str | None = None, mentions: list[str] | None = None) -> dict:
+    """캡션 수정 — 작성자 본인만 가능하다 (store 계층에서 강제)."""
+    items = load_captions()
+    c = next((x for x in items if x["caption_id"] == caption_id), None)
+    if c is None:
+        return {"error": f"존재하지 않는 캡션: {caption_id}"}
+    if c["author_id"] != author_id:
+        return {"error": "본인이 작성한 캡션만 수정할 수 있습니다."}
+    if text is not None:
+        c["text"] = text.strip()
+    if quote is not None:
+        c["quote"] = quote.strip()
+    if mentions is not None:
+        c["mentions"] = mentions
+        c["read_by"] = [r for r in c.get("read_by", []) if r in mentions]
+    c["edited_at"] = datetime.now().isoformat(timespec="seconds")
+    _save(items)
+    return c
+
+
+def delete_caption(caption_id: str, author_id: str) -> dict:
+    """캡션 삭제 — 작성자 본인만 가능하다."""
+    items = load_captions()
+    c = next((x for x in items if x["caption_id"] == caption_id), None)
+    if c is None:
+        return {"error": f"존재하지 않는 캡션: {caption_id}"}
+    if c["author_id"] != author_id:
+        return {"error": "본인이 작성한 캡션만 삭제할 수 있습니다."}
+    _save([x for x in items if x["caption_id"] != caption_id])
+    return {"deleted": caption_id}
+
+
+def list_mentions_for(profile_id: str) -> list[dict]:
+    """수신함: 해당 프로필이 멘션된 캡션 (최신순)."""
+    items = [c for c in load_captions() if profile_id in c.get("mentions", [])]
+    return sorted(items, key=lambda c: c["created_at"], reverse=True)
+
+
+def unread_count(profile_id: str) -> int:
+    return sum(1 for c in list_mentions_for(profile_id)
+               if profile_id not in c.get("read_by", []))
+
+
+def mark_read(caption_id: str, profile_id: str) -> None:
+    items = load_captions()
+    c = next((x for x in items if x["caption_id"] == caption_id), None)
+    if c is not None and profile_id not in c.setdefault("read_by", []):
+        c["read_by"].append(profile_id)
+        _save(items)

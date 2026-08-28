@@ -20,6 +20,9 @@ DEFAULT_PROFILES = [
     {"profile_id": "P002", "name": "HR 팀장", "avatar": "👩‍💼", "avatar_image": None},
 ]
 
+# '@Agent' 멘션용 가상 멤버 — 프로필 목록에는 없지만 표시/멘션 대상이 된다.
+AGENT_PROFILE = {"profile_id": "AGENT", "name": "Agent", "avatar": "🤖", "avatar_image": None}
+
 
 def _save(items: list[dict]) -> None:
     PROFILES_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -45,6 +48,8 @@ def load_profiles() -> list[dict]:
 
 
 def get_profile(profile_id: str) -> dict | None:
+    if profile_id == AGENT_PROFILE["profile_id"]:
+        return dict(AGENT_PROFILE)
     return next((p for p in load_profiles() if p["profile_id"] == profile_id), None)
 
 

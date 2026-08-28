@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import os
 from datetime import date
+from pathlib import Path
 
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 from plotly.subplots import make_subplots
 
 from agent.config import is_llm_available, model_name
@@ -19,14 +21,21 @@ from analytics.compare_cohort import ALLOWED_COHORTS
 from analytics.detect_signals import PRIORITY_LABEL_KO
 from analytics.pipeline import get_bundle, refresh_bundle
 from tools import followup as followup_tool
-from tools.captions import add_caption, list_for_block, parse_mentions, split_quote
+from tools.captions import (add_caption, delete_caption, list_for_block,
+                            list_mentions_for, mark_read, parse_mentions,
+                            split_quote, update_caption)
 from tools.chat_sessions import create_session, get_session, list_sessions, save_turn
 from tools.followup import STATUSES, add_note, load_followups, update_followup
 from tools.hr_analytics import analyze_team, compare_cohort
 from tools.playbook_search import search_investigation_playbook
 from tools.policy_search import search_hr_policy
-from tools.profiles import (avatar_of, create_profile, display_name, get_profile,
-                            load_profiles, update_profile)
+from tools.profiles import (AGENT_PROFILE, avatar_of, create_profile, display_name,
+                            get_profile, load_profiles, update_profile)
+
+# 노션식 '@' 멘션 자동완성 입력 컴포넌트 (components/mention_input/index.html)
+_APP_ROOT = Path(__file__).resolve().parent
+_mention_input = components.declare_component(
+    "mention_input", path=str(_APP_ROOT / "components" / "mention_input"))
 
 # 검증된 기본 팔레트 (dataviz reference palette, light mode)
 C_SERIES1 = "#2a78d6"
@@ -110,85 +119,122 @@ def _window_bounds(bundle):
 # 캡션(💬) + 부분 질문(우측 패널)
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _mention_members() -> list[dict]:
+    """멘션 드롭다운 대상: 모든 프로필 + Agent 가상 멤버."""
+    members = [{"id": p["profile_id"], "name": p["name"], "avatar": p.get("avatar") or "🙂"}
+               for p in load_profiles()]
+    members.append({"id": AGENT_PROFILE["profile_id"], "name": AGENT_PROFILE["name"],
+                    "avatar": AGENT_PROFILE["avatar"]})
+    return members
+
+
+def _mention_targets() -> list[dict]:
+    return load_profiles() + [AGENT_PROFILE]
+
+
+def _author_icon(profile_id: str) -> str:
+    profile = get_profile(profile_id)
+    return (profile or {}).get("avatar") or "🙂"
+
+
+def _agent_reply_to_caption(label: str, quote: str, text: str) -> str:
+    prompt = (f"[화면 블록: {label}]\n"
+              + (f"인용: \"{quote}\"\n" if quote else "")
+              + f"@Agent 멘션 캡션: {text}\n"
+              "위 캡션의 질문/요청을 확인하고, 필요한 도구를 사용해 캡션 답글로 쓸 "
+              "내용을 작성하세요. 답글은 간결하게 작성합니다.")
+    turn = run_agent(prompt)
+    if turn.error:
+        return f"⚠️ 응답 생성에 실패했습니다: {turn.error}"
+    return render_response_markdown(turn.parsed)
+
+
+def _render_caption_item(c: dict, me: str):
+    cid = c["caption_id"]
+    if st.session_state.get(f"edit_cap_{cid}"):
+        raw0 = ("\n".join(f"> {line}" for line in c["quote"].splitlines()) + "\n"
+                if c.get("quote") else "") + c["text"]
+        with st.form(key=f"ef_{cid}", border=False):
+            raw = st.text_area("캡션 수정", value=raw0, height=90)
+            col_ok, col_cancel = st.columns(2)
+            ok = col_ok.form_submit_button("저장")
+            cancel = col_cancel.form_submit_button("취소")
+        if ok:
+            quote, text = split_quote(raw)
+            if text.strip():
+                update_caption(cid, me, text=text, quote=quote,
+                               mentions=parse_mentions(raw, _mention_targets()))
+            st.session_state.pop(f"edit_cap_{cid}", None)
+            st.rerun()
+        if cancel:
+            st.session_state.pop(f"edit_cap_{cid}", None)
+            st.rerun()
+        return
+
+    edited = " · 수정됨" if c.get("edited_at") else ""
+    st.markdown(f"{_author_icon(c['author_id'])} **{display_name(c['author_id'])}** · "
+                f"{c['created_at'][:16]}{edited}")
+    if c.get("quote"):
+        st.markdown("\n".join(f"> {line}" for line in c["quote"].splitlines()))
+    st.markdown(c["text"])
+    if c.get("mentions"):
+        st.caption("멘션: " + ", ".join("@" + display_name(m) for m in c["mentions"]))
+    if c["author_id"] == me:                     # 본인 작성분만 수정/삭제 가능
+        col_edit, col_del, _ = st.columns([1, 1, 3])
+        if col_edit.button("✏️ 수정", key=f"ce_{cid}"):
+            st.session_state[f"edit_cap_{cid}"] = True
+            st.rerun()
+        if col_del.button("🗑 삭제", key=f"cd_{cid}"):
+            delete_caption(cid, me)
+            st.rerun()
+    st.markdown("---")
+
+
+def _handle_caption_save(screen: str, block_key: str, label: str, raw: str, me: str):
+    quote, text = split_quote(raw)
+    if not text.strip():
+        st.toast("캡션 내용을 입력해 주세요 ('>' 인용만으로는 저장되지 않습니다).")
+        return
+    mentions = parse_mentions(raw, _mention_targets())
+    add_caption(screen, block_key, label, text, me, mentions, quote)
+    if AGENT_PROFILE["profile_id"] in mentions:
+        if is_llm_available():
+            with st.spinner("🤖 Agent가 캡션을 확인하고 있습니다..."):
+                reply = _agent_reply_to_caption(label, quote, text)
+            add_caption(screen, block_key, label, reply,
+                        AGENT_PROFILE["profile_id"], [me], quote)
+            st.toast("🤖 Agent가 답글을 남겼습니다 — 💬에서 확인하세요.")
+        else:
+            add_caption(screen, block_key, label,
+                        "API 키가 설정되지 않아 응답할 수 없습니다.",
+                        AGENT_PROFILE["profile_id"], [me], "")
+    else:
+        st.toast("캡션이 저장되었습니다.")
+    st.rerun()
+
+
 def caption_widget(screen: str, block_key: str, label: str):
-    """블록 단위 캡션/Agent 질문. 마크다운 문법으로 인용('>')과 멘션('@이름')을 지원한다."""
+    """블록 단위 캡션 스레드 (노션식): '>' 인용, '@' 멘션 자동완성, @Agent 답글,
+    본인 캡션 수정/삭제. 입력은 커스텀 컴포넌트라 popover blur race가 없다."""
     caps = list_for_block(block_key)
-    profiles = load_profiles()
+    me = _current_profile_id()
+    # 수신함에서 이동해 올 때 스크롤할 앵커
+    st.markdown(f'<span id="anchor-{block_key}"></span>', unsafe_allow_html=True)
     with st.popover(f"💬 {len(caps)}" if caps else "💬", help=f"'{label}'에 캡션 남기기"):
         st.caption(f"**{label}** 에 대한 캡션")
         for c in caps:
-            st.markdown(f"**{display_name(c['author_id'])}** · {c['created_at'][:16]}")
-            if c.get("quote"):
-                st.markdown("\n".join(f"> {line}" for line in c["quote"].splitlines()))
-            st.markdown(c["text"])
-            if c.get("mentions"):
-                st.caption("멘션: " + ", ".join("@" + display_name(m) for m in c["mentions"]))
-            st.markdown("---")
-        # form으로 묶는 이유: popover 안에서 텍스트 입력 직후 버튼을 클릭하면
-        # textarea blur가 먼저 rerun을 유발해 popover가 닫히며 클릭이 유실된다.
-        # form은 입력을 배칭하므로 submit 클릭이 값과 함께 원자적으로 전달된다.
-        with st.form(key=f"cf_{block_key}", clear_on_submit=True, border=False):
-            raw = st.text_area(
-                "캡션 내용", height=110,
-                placeholder="> 드래그한 문구를 붙여넣으면 인용이 됩니다\n"
-                            "의견을 적고 @이름 으로 멘션하세요",
-                help="'>'로 시작하는 줄은 인용으로, '@이름'은 멘션으로 처리됩니다.")
-            st.caption("멘션 가능: " + " · ".join(f"@{p['name']}" for p in profiles))
-            col_save, col_ask = st.columns(2)
-            save_clicked = col_save.form_submit_button("캡션 저장")
-            ask_clicked = col_ask.form_submit_button("🤖 Agent에게 질문")
-        if save_clicked:
-            quote, text = split_quote(raw)
-            if text.strip():
-                add_caption(screen, block_key, label, text, _current_profile_id(),
-                            parse_mentions(raw, profiles), quote)
-                st.toast("캡션이 저장되었습니다.")
-                st.rerun()
-            else:
-                st.toast("캡션 내용을 입력해 주세요 ('>' 인용만으로는 저장되지 않습니다).")
-        if ask_clicked:
-            quote, text = split_quote(raw)
-            st.session_state["qa_panel"] = {"label": label, "quote": (quote or text).strip()}
-            st.session_state["qa_messages"] = []
-            st.session_state["qa_history"] = []
-            st.rerun()
-
-
-def render_qa_panel():
-    ctx = st.session_state["qa_panel"]
-    head, close = st.columns([5, 1])
-    head.markdown("#### 🤖 부분 질문")
-    if close.button("✕", key="qa_close"):
-        for key in ("qa_panel", "qa_messages", "qa_history"):
-            st.session_state.pop(key, None)
-        st.rerun()
-    st.caption(f"대상: {ctx['label']}")
-    if ctx.get("quote"):
-        st.markdown(f"> {ctx['quote']}")
-    for m in st.session_state.get("qa_messages", []):
-        avatar = avatar_of(_current_profile_id()) if m["role"] == "user" else None
-        with st.chat_message(m["role"], avatar=avatar):
-            st.markdown(m["text"])
-    if not is_llm_available():
-        st.info("API 키가 설정되지 않아 질문 기능을 사용할 수 없습니다.")
-        return
-    with st.form(key="qa_form", clear_on_submit=True):
-        question = st.text_input("이 부분에 대해 질문하기")
-        submitted = st.form_submit_button("질문하기")
-    if submitted and question.strip():
-        prompt = (f"[화면 블록: {ctx['label']}]\n"
-                  + (f"인용: \"{ctx['quote']}\"\n" if ctx.get("quote") else "")
-                  + f"질문: {question.strip()}")
-        with st.spinner("분석 중..."):
-            turn = run_agent(prompt, st.session_state.get("qa_history", []))
-        if turn.error is None:
-            st.session_state["qa_history"] = turn.history
-        st.session_state.setdefault("qa_messages", []).append(
-            {"role": "user", "text": question.strip()})
-        st.session_state["qa_messages"].append(
-            {"role": "assistant",
-             "text": turn.error if turn.error else render_response_markdown(turn.parsed)})
-        st.rerun()
+            _render_caption_item(c, me)
+        value = _mention_input(
+            members=_mention_members(),
+            placeholder=("> 드래그한 문구를 붙여넣으면 인용이 됩니다.\n"
+                         "@ 를 입력해 멘션하세요. @Agent 멘션 시 Agent가 확인 후 답글을 남깁니다."),
+            hint="'>' 줄 = 인용 · '@' = 멘션 검색 · @Agent = 질문/요청",
+            key=f"mc_{block_key}", default=None)
+        if value and value.get("action") == "save":
+            nonce_key = f"mc_nonce_{block_key}"
+            if st.session_state.get(nonce_key) != value["nonce"]:
+                st.session_state[nonce_key] = value["nonce"]
+                _handle_caption_save(screen, block_key, label, value["text"], me)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -688,6 +734,42 @@ def render_followup_center(bundle):
 # 사이드바 + 메인
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _navigate_to_caption(c: dict):
+    """수신함 항목 클릭 → 캡션이 달린 화면·블록으로 이동 (선택 상태 복원 + 스크롤)."""
+    key = c["block_key"]
+    if key.startswith("card_"):
+        st.session_state["selected_signal_id"] = key[len("card_"):]
+    elif key.startswith(("reasons_", "chart_", "evidence_")):
+        st.session_state["selected_signal_id"] = key.split("_", 1)[1]
+    elif key.startswith("fu_"):
+        st.session_state["selected_followup_id"] = key[len("fu_"):]
+    st.session_state["goto_block"] = key
+    st.session_state["nav_target"] = c["screen"]
+    st.rerun()
+
+
+def render_inbox():
+    """사이드바 수신함: 현재 프로필이 멘션된 캡션 목록 + 클릭 시 해당 위치로 이동."""
+    me = _current_profile_id()
+    items = list_mentions_for(me)
+    unread = sum(1 for c in items if me not in c.get("read_by", []))
+    title = f"📥 수신함 · 안 읽음 {unread}" if unread else "📥 수신함"
+    with st.expander(title, expanded=bool(unread)):
+        if not items:
+            st.caption("받은 멘션이 없습니다.")
+        for c in items[:15]:
+            is_unread = me not in c.get("read_by", [])
+            marker = "🔵" if is_unread else "⚪"
+            st.caption(f"{marker} **{display_name(c['author_id'])}** → "
+                       f"{c['block_label']} · {c['created_at'][5:16]}")
+            preview = c["text"].replace("\n", " ")
+            preview = preview[:34] + ("…" if len(preview) > 34 else "")
+            if st.button(preview or "(내용 없음)", key=f"inbox_{c['caption_id']}",
+                         width="stretch"):
+                mark_read(c["caption_id"], me)
+                _navigate_to_caption(c)
+
+
 @st.dialog("프로필 설정")
 def _profile_dialog():
     profiles = load_profiles()
@@ -744,6 +826,9 @@ def render_sidebar(bundle):
             st.rerun()
 
         st.divider()
+        render_inbox()
+
+        st.divider()
         profiles = load_profiles()
         ids = [p["profile_id"] for p in profiles]
         # 프로필 선택도 URL에 고정 — 세션 재생성 시 첫 번째 프로필로 되돌아가지 않도록
@@ -784,27 +869,16 @@ def main():
     }
     render_screen = renderers.get(screen, render_overview)
 
-    if st.session_state.get("qa_panel"):
-        # 패널을 sticky로 고정: 사용자가 화면 아래쪽 블록에서 질문해도
-        # 패널이 페이지 최상단이 아니라 현재 보고 있는 위치 옆에 나타난다.
-        st.markdown("""<style>
-            div[data-testid="stColumn"]:has(div.qa-panel-anchor) {
-                position: sticky;
-                top: 3.5rem;
-                align-self: flex-start;
-                max-height: calc(100vh - 5rem);
-                overflow-y: auto;
-            }
-        </style>""", unsafe_allow_html=True)
-        main_col, panel_col = st.columns([0.62, 0.38], gap="large")
-        with main_col:
-            render_screen(bundle)
-        with panel_col:
-            st.markdown('<div class="qa-panel-anchor"></div>', unsafe_allow_html=True)
-            with st.container(border=True):
-                render_qa_panel()
-    else:
-        render_screen(bundle)
+    render_screen(bundle)
+
+    # 수신함에서 이동해 온 경우: 해당 캡션 블록으로 스크롤
+    goto = st.session_state.pop("goto_block", None)
+    if goto:
+        components.html(
+            f"""<script>
+            const el = window.parent.document.getElementById("anchor-{goto}");
+            if (el) el.scrollIntoView({{behavior: "smooth", block: "center"}});
+            </script>""", height=0)
 
     st.divider()
     st.caption(f"ℹ️ {DISCLAIMER}")

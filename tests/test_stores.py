@@ -37,6 +37,56 @@ def test_captions_roundtrip(tmp_path, monkeypatch):
     json.dumps(found, ensure_ascii=False)
 
 
+def test_caption_edit_delete_author_only(tmp_path, monkeypatch):
+    from tools import captions as cp
+    monkeypatch.setattr(cp, "CAPTIONS_PATH", tmp_path / "captions.json")
+
+    c = cp.add_caption("📊 오버뷰", "card_X", "테스트 카드", "원본 내용", "P001")
+    cid = c["caption_id"]
+
+    # 타인은 수정/삭제 불가 (store 계층에서 강제)
+    assert "error" in cp.update_caption(cid, "P002", text="변조 시도")
+    assert "error" in cp.delete_caption(cid, "P002")
+    assert cp.list_for_block("card_X")[0]["text"] == "원본 내용"
+
+    # 본인은 수정 가능 + 수정 표시
+    updated = cp.update_caption(cid, "P001", text="수정된 내용", quote="인용문")
+    assert updated["text"] == "수정된 내용" and updated["edited_at"]
+
+    # 본인은 삭제 가능
+    assert cp.delete_caption(cid, "P001") == {"deleted": cid}
+    assert cp.list_for_block("card_X") == []
+    assert "error" in cp.update_caption("CAP-9999", "P001", text="없음")
+
+
+def test_mention_inbox_flow(tmp_path, monkeypatch):
+    from tools import captions as cp
+    monkeypatch.setattr(cp, "CAPTIONS_PATH", tmp_path / "captions.json")
+
+    cp.add_caption("📊 오버뷰", "card_X", "카드", "@HR 팀장 확인 부탁", "P001",
+                   mentions=["P002"])
+    cp.add_caption("🔍 시그널 분석", "chart_Y", "차트", "답글입니다", "AGENT",
+                   mentions=["P001"])
+
+    inbox_p2 = cp.list_mentions_for("P002")
+    assert len(inbox_p2) == 1 and inbox_p2[0]["author_id"] == "P001"
+    assert cp.unread_count("P002") == 1
+
+    cp.mark_read(inbox_p2[0]["caption_id"], "P002")
+    assert cp.unread_count("P002") == 0
+    assert cp.unread_count("P001") == 1          # Agent 답글 멘션은 아직 안 읽음
+    assert cp.list_mentions_for("P003") == []
+
+
+def test_agent_profile_is_mentionable():
+    from tools.captions import parse_mentions
+    from tools.profiles import AGENT_PROFILE, get_profile, display_name
+    profiles = [{"profile_id": "P001", "name": "HR 담당자"}, AGENT_PROFILE]
+    assert parse_mentions("@Agent 이 지표 배경 설명해줘", profiles) == ["AGENT"]
+    assert get_profile("AGENT")["name"] == "Agent"
+    assert display_name("AGENT") == "Agent"
+
+
 def test_split_quote_markdown_syntax():
     from tools.captions import split_quote
     raw = "> 최근 4주 평균 8.9h\n> 인원 14 → 13\n이 변화 배경 확인 필요\n@HR 팀장 확인 부탁드립니다"

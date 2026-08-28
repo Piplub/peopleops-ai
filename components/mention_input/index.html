@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Source Sans Pro", -apple-system, sans-serif; background: transparent; }
+  #wrap { position: relative; padding: 2px; }
+  #editor {
+    width: 100%; min-height: 96px; resize: vertical;
+    padding: 10px 12px; font-size: 14px; line-height: 1.5;
+    border: 1px solid var(--border, #d5d3cd); border-radius: 8px;
+    background: var(--bg, #ffffff); color: var(--fg, #0b0b0b);
+    outline: none; font-family: inherit;
+  }
+  #editor:focus { border-color: var(--accent, #2a78d6); }
+  #hint { font-size: 11.5px; color: var(--muted, #8a8984); margin: 6px 2px 8px; }
+  #toolbar { display: flex; justify-content: flex-end; }
+  #save {
+    padding: 6px 16px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    border: 1px solid var(--border, #d5d3cd); border-radius: 8px;
+    background: var(--accent, #2a78d6); color: #ffffff;
+  }
+  #save:hover { filter: brightness(1.08); }
+  #dropdown {
+    position: absolute; z-index: 10; min-width: 230px; max-height: 210px; overflow-y: auto;
+    background: var(--bg, #ffffff); border: 1px solid var(--border, #d5d3cd);
+    border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.16); padding: 5px;
+  }
+  #dropdown.hidden { display: none; }
+  .dd-head { font-size: 11px; color: var(--muted, #8a8984); padding: 4px 8px 6px; }
+  .item {
+    display: flex; align-items: center; gap: 9px;
+    padding: 6px 8px; border-radius: 7px; cursor: pointer;
+    font-size: 13.5px; color: var(--fg, #0b0b0b);
+  }
+  .item .avatar { width: 22px; height: 22px; border-radius: 5px; display: flex;
+    align-items: center; justify-content: center; font-size: 14px;
+    background: var(--chip, #f1f0ec); flex: none; }
+  .item .sub { margin-left: auto; font-size: 11px; color: var(--muted, #8a8984); }
+  .item.active { background: var(--hover, #f1f0ec); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <textarea id="editor"></textarea>
+  <div id="dropdown" class="hidden"></div>
+  <div id="hint"></div>
+  <div id="toolbar"><button id="save">캡션 저장</button></div>
+</div>
+<script>
+(function () {
+  const editor = document.getElementById("editor");
+  const dropdown = document.getElementById("dropdown");
+  const hintEl = document.getElementById("hint");
+  const saveBtn = document.getElementById("save");
+  let members = [];
+  let matches = [];
+  let active = 0;
+  let ctx = null; // {start, query}
+
+  function send(type, data) {
+    window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data), "*");
+  }
+  function setHeight() {
+    send("streamlit:setFrameHeight", { height: document.documentElement.scrollHeight + 6 });
+  }
+
+  // ── Streamlit component protocol ─────────────────────────────────────────
+  window.addEventListener("message", function (e) {
+    const d = e.data;
+    if (!d || d.type !== "streamlit:render") return;
+    const args = d.args || {};
+    members = args.members || [];
+    editor.placeholder = args.placeholder || "";
+    hintEl.textContent = args.hint || "";
+    if (d.theme) {
+      const r = document.documentElement.style;
+      r.setProperty("--bg", d.theme.backgroundColor);
+      r.setProperty("--fg", d.theme.textColor);
+      r.setProperty("--accent", d.theme.primaryColor);
+      r.setProperty("--chip", d.theme.secondaryBackgroundColor);
+      r.setProperty("--hover", d.theme.secondaryBackgroundColor);
+      const dark = d.theme.base === "dark";
+      r.setProperty("--border", dark ? "#3d3d3b" : "#d5d3cd");
+      r.setProperty("--muted", dark ? "#a5a49e" : "#8a8984");
+    }
+    setHeight();
+  });
+  send("streamlit:componentReady", { apiVersion: 1 });
+  setHeight();
+
+  // ── '@' 멘션 감지: 캐럿 앞의 미완성 '@질의' ──────────────────────────────
+  function currentQuery() {
+    const pos = editor.selectionStart;
+    const before = editor.value.slice(0, pos);
+    const at = before.lastIndexOf("@");
+    if (at === -1) return null;
+    const q = before.slice(at + 1);
+    if (q.length > 24 || q.indexOf("\n") !== -1) return null;
+    if (at > 0 && !/[\s>([{"']/.test(before[at - 1])) return null; // 이메일 등 제외
+    return { start: at, query: q, pos: pos };
+  }
+
+  // ── 일치율 순위: prefix(0) > 포함(1) > subsequence(2) ────────────────────
+  function score(name, q) {
+    const n = name.toLowerCase(), s = q.toLowerCase();
+    if (!s) return 1;
+    if (n.startsWith(s)) return 0;
+    if (n.indexOf(s) !== -1) return 1;
+    let i = 0;
+    for (const ch of n) if (i < s.length && ch === s[i]) i++;
+    return i === s.length ? 2 : -1;
+  }
+
+  function refresh() {
+    ctx = currentQuery();
+    if (!ctx) { hide(); return; }
+    matches = members
+      .map(function (m) { return { m: m, sc: score(m.name, ctx.query) }; })
+      .filter(function (x) { return x.sc >= 0; })
+      .sort(function (a, b) { return a.sc - b.sc || a.m.name.length - b.m.name.length; })
+      .slice(0, 6)
+      .map(function (x) { return x.m; });
+    if (!matches.length) { hide(); return; }
+    active = 0;
+    renderDropdown();
+  }
+
+  function renderDropdown() {
+    dropdown.innerHTML = "";
+    const head = document.createElement("div");
+    head.className = "dd-head";
+    head.textContent = "멘션할 대상 — ↑↓ 이동 · Enter 선택";
+    dropdown.appendChild(head);
+    matches.forEach(function (m, i) {
+      const el = document.createElement("div");
+      el.className = "item" + (i === active ? " active" : "");
+      el.innerHTML = '<span class="avatar"></span><span class="name"></span>' +
+                     (m.id === "AGENT" ? '<span class="sub">질문/요청 처리</span>' : "");
+      el.querySelector(".avatar").textContent = m.avatar || "🙂";
+      el.querySelector(".name").textContent = m.name;
+      el.addEventListener("mousedown", function (e) { e.preventDefault(); pick(i); });
+      el.addEventListener("mouseenter", function () { active = i; renderDropdown(); });
+      dropdown.appendChild(el);
+    });
+    dropdown.classList.remove("hidden");
+    dropdown.style.left = "10px";
+    dropdown.style.top = (editor.offsetTop + editor.offsetHeight - 6) + "px";
+    setHeight();
+  }
+
+  function hide() {
+    dropdown.classList.add("hidden");
+    setHeight();
+  }
+
+  function pick(i) {
+    const m = matches[i];
+    if (!m || !ctx) return;
+    const v = editor.value;
+    editor.value = v.slice(0, ctx.start) + "@" + m.name + " " + v.slice(ctx.pos);
+    const caret = ctx.start + m.name.length + 2;
+    editor.focus();
+    editor.setSelectionRange(caret, caret);
+    hide();
+  }
+
+  editor.addEventListener("input", refresh);
+  editor.addEventListener("click", refresh);
+  editor.addEventListener("keydown", function (e) {
+    if (dropdown.classList.contains("hidden")) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); active = (active + 1) % matches.length; renderDropdown(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); active = (active - 1 + matches.length) % matches.length; renderDropdown(); }
+    else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(active); }
+    else if (e.key === "Escape") { hide(); }
+  });
+  editor.addEventListener("blur", function () { setTimeout(hide, 150); });
+
+  saveBtn.addEventListener("click", function () {
+    const text = editor.value;
+    if (!text.trim()) return;
+    send("streamlit:setComponentValue", {
+      dataType: "json",
+      value: { action: "save", text: text, nonce: Date.now() },
+    });
+    editor.value = "";
+    hide();
+  });
+})();
+</script>
+</body>
+</html>
