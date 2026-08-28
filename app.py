@@ -41,7 +41,8 @@ DISCLAIMER = ("본 프로젝트에 사용된 직원 정보, 조직 정보, HR Po
 UNKNOWNS_BY_TYPE = {
     "SUSTAINED_OVERTIME_INCREASE": [
         "실제 업무량·일정 변화가 있었는지", "인원 변동이 업무 배분에 영향을 주는지",
-        "일시적 peak인지 지속될 상황인지", "근태 기록이 실제와 일치하는지"],
+        "일시적 peak인지 지속될 상황인지",
+        "DQ Gate 미탐지 원천 기록 오류의 가능성 (탐지된 오류는 별도 경고로 표시)"],
     "SUSTAINED_HIGH_OVERTIME": [
         "업무량 대비 인력 규모의 적정성", "초과근무가 특정 인원·업무에 집중되는지",
         "지속 기간에 대한 전망"],
@@ -202,16 +203,46 @@ def render_overview(bundle):
             st.caption(f"제외: {ex['group']} — {ex['reason']}")
 
     st.divider()
-    render_chat()
+    render_chat(bundle)
 
 
-def render_chat():
+def _chat_signal_actions(bundle, parsed: dict, idx: int):
+    """Agent 답변 아래에서 분석 화면·정책·팔로업으로 연결 (Chat과 분석 화면의 역할 분리)."""
+    ids = [s for s in parsed.get("related_signal_ids", []) if isinstance(s, str)]
+    signal = next((s for s in bundle.signals if s.signal_id in ids), None)
+    if signal is None:
+        return
+    col1, col2 = st.columns(2)
+    if col1.button("🔍 상세 분석 보기 (전체 Evidence)", key=f"chat_detail_{idx}"):
+        st.session_state["selected_signal_id"] = signal.signal_id
+        st.session_state["nav_target"] = SCREEN_SIGNAL
+        st.rerun()
+    if col2.button("📝 Follow-up 초안 생성", key=f"chat_fu_{idx}"):
+        result = followup_tool.create_followup(signal.signal_id)
+        if "error" in result:
+            st.error(result["error"])
+        elif result.get("note"):
+            st.info(f"{result['note']} ({result['followup_id']})")
+        else:
+            st.success(f"{result['followup_id']} 초안이 생성되었습니다 — "
+                       f"'{SCREEN_FOLLOWUP}'에서 인사담당자 검토가 필요합니다.")
+    with st.expander("📄 관련 정책 보기 (가상 사규)"):
+        policy = search_hr_policy(signal.name_ko)
+        if policy["results"]:
+            for r in policy["results"]:
+                st.markdown(f"**{r['title']}**")
+                st.markdown(r["content"])
+        else:
+            st.caption(policy.get("note", ""))
+
+
+def render_chat(bundle):
     st.markdown("#### AI 어시스턴트에게 질문")
     st.caption("예: \"8월에 HR이 확인해야 할 운영 신호를 긴급도 순으로 알려줘\" · "
                "\"우선순위가 가장 높은 팀을 자세히 분석해줘\" · \"관련 규정과 다음 확인사항 알려줘\" · "
                "\"팀장 확인용 follow-up 만들어줘\"")
 
-    for entry in st.session_state.get("chat_display", []):
+    for idx, entry in enumerate(st.session_state.get("chat_display", [])):
         with st.chat_message(entry["role"]):
             if entry["role"] == "user":
                 st.markdown(entry["text"])
@@ -222,6 +253,7 @@ def render_chat():
             st.markdown(render_response_markdown(entry["parsed"]))
             if entry.get("guardrail"):
                 st.caption("🛡️ 안전 가드레일이 작동해 응답이 조정되었습니다.")
+            _chat_signal_actions(bundle, entry["parsed"], idx)
             if entry.get("tool_calls"):
                 with st.expander("도구 호출 내역"):
                     for call in entry["tool_calls"]:

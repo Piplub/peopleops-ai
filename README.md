@@ -88,7 +88,8 @@ HR 운영 데이터(근태·휴가)에는 조직 운영의 변화가 먼저 드�
 | **Human** | Review, Judge, Communicate, Decide | — |
 
 LLM의 최종 응답은 **Structured Output**(JSON schema)으로 강제되어
-`관찰된 사실 / 해석(가설) / 확인되지 않은 것 / 권장 확인 절차`가 항상 구분되고,
+`현재 판단 → 핵심 근거(≤4) → 확인되지 않은 것(≤3) → 우선 확인사항(≤3) → 다음 단계`의
+**Decision-ready summary** 구조가 항상 유지되고 (상세 수치는 시그널 분석 화면의 Evidence Pack 담당),
 모든 tool 입력은 `strict: true` JSON schema로 검증됩니다 (프롬프트 의존 없음).
 
 ## 4. Synthetic Data
@@ -194,7 +195,7 @@ URL만으로 전체 기능을 체험할 수 있습니다 (키는 서버 측 Secr
 ### 데모 시나리오
 
 1. "8월에 HR이 확인해야 할 운영 신호를 긴급도 순으로 알려줘." → HIGH/ATTENTION/CANDIDATE 목록
-2. "QA 2팀을 자세히 분석해줘." → 관찰된 사실 / 해석(가설) / 확인되지 않은 것 / 권장 확인 절차
+2. "QA 2팀을 자세히 분석해줘." → 현재 판단 / 핵심 근거 / 확인되지 않은 것 / 우선 확인사항 / 다음 단계
 3. "관련 규정과 다음 확인사항 알려줘." → Policy retrieval + Investigation Playbook
 4. "팀장 확인용 follow-up 만들어줘." → AI Draft 생성 → 팔로업 센터에서 Human Review
 

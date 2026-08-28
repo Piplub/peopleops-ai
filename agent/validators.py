@@ -60,7 +60,9 @@ def check_forbidden_request(text: str) -> dict | None:
                 "interpretation": [],
                 "unknowns": [],
                 "recommended_investigation": [REFUSAL_ALTERNATIVE],
+                "next_step": "",
                 "policy_refs": [],
+                "related_signal_ids": [],
                 "followup_id": None,
             }
     return None
@@ -140,6 +142,9 @@ def safe_fallback_response(parsed: dict, violations: list[str]) -> dict:
         "unknowns": ["원 응답의 해석 부분은 검증 원칙에 따라 제외되었습니다."],
         "recommended_investigation": [
             "관련 시그널의 Investigation Playbook에 따라 운영 맥락(일정·업무량·인원 변동)을 확인해 주세요."],
+        "next_step": "",
         "policy_refs": [],
+        "related_signal_ids": [s for s in parsed.get("related_signal_ids", [])
+                               if isinstance(s, str)],
         "followup_id": parsed.get("followup_id"),
     }

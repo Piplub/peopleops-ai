@@ -66,8 +66,16 @@ def analyze_team(team: str) -> dict:
 
     team_ids = set(metrics.employees.loc[metrics.employees["team"] == team, "employee_id"])
     dq_issues = [i.to_dict() for i in bundle.clean.dq_report.issues_for(team_ids)]
+    # DQ 언급 시 "탐지된 오류 없음"과 "원천 오류 완전 배제 불가"를 구분해 서술하기 위한 상태 문구
+    if dq_issues:
+        dq_status_ko = (f"Data Quality Gate에서 이 팀 기록의 품질 이슈 {len(dq_issues)}건이 "
+                        f"탐지되어 집계에서 제외 또는 경고 처리되었습니다.")
+    else:
+        dq_status_ko = ("Data Quality Gate에서 이 팀 기록의 오류는 탐지되지 않았습니다. "
+                        "(원천 데이터 오류의 완전한 배제를 의미하지는 않습니다)")
 
     return {
+        "dq_status_ko": dq_status_ko,
         "team": team,
         "weekly_metrics": weekly,
         "metric_definitions": {

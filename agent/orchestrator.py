@@ -122,7 +122,8 @@ class AgentTurn:
 def _info_response(summary: str, response_type: str = "info") -> dict:
     return {"response_type": response_type, "summary": summary,
             "observed_evidence": [], "interpretation": [], "unknowns": [],
-            "recommended_investigation": [], "policy_refs": [], "followup_id": None}
+            "recommended_investigation": [], "next_step": "",
+            "policy_refs": [], "related_signal_ids": [], "followup_id": None}
 
 
 def _final_text(response) -> str:
@@ -242,20 +243,38 @@ def run_agent(user_message: str, history: list[dict] | None = None) -> AgentTurn
 # ─────────────────────────────────────────────────────────────────────────────
 
 def render_response_markdown(parsed: dict) -> str:
-    lines = [parsed.get("summary", "").strip()]
-    sections = [
-        ("observed_evidence", "### 관찰된 사실"),
-        ("interpretation", "### 해석"),
-        ("unknowns", "### 확인되지 않은 것"),
-        ("recommended_investigation", "### 권장 확인 절차"),
-    ]
-    for key, heading in sections:
-        items = [i for i in parsed.get(key, []) if isinstance(i, str) and i.strip()]
+    """Decision-ready summary 렌더링: 현재 판단 → 핵심 근거(≤4) → 확인되지 않은 것(≤3)
+    → 우선 확인사항(≤3) → 다음 단계. 개수 제한은 여기서 한 번 더 강제한다."""
+
+    def _clean(key: str, limit: int) -> list[str]:
+        return [i.strip() for i in parsed.get(key, [])
+                if isinstance(i, str) and i.strip()][:limit]
+
+    lines = []
+    summary = (parsed.get("summary") or "").strip()
+    if summary:
+        if parsed.get("response_type") == "analysis":
+            lines.append(f"**현재 판단** — {summary}")
+        else:
+            lines.append(summary)
+    for extra in _clean("interpretation", 2):     # 판단 보충 (가설 수준)
+        lines.append(f"- {extra}")
+
+    for key, label, limit in [("observed_evidence", "핵심 근거", 4),
+                              ("unknowns", "확인되지 않은 것", 3),
+                              ("recommended_investigation", "우선 확인사항", 3)]:
+        items = _clean(key, limit)
         if items:
             lines.append("")
-            lines.append(heading)
+            lines.append(f"**{label}**")
             lines.extend(f"- {i}" for i in items)
-    refs = [r for r in parsed.get("policy_refs", []) if isinstance(r, str) and r.strip()]
+
+    next_step = (parsed.get("next_step") or "").strip()
+    if next_step:
+        lines.append("")
+        lines.append(f"**다음 단계** — {next_step}")
+
+    refs = _clean("policy_refs", 5)
     if refs:
         lines.append("")
         lines.append("**관련 규정(가상 사규)**: " + ", ".join(refs))
