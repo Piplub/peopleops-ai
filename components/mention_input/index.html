@@ -80,6 +80,7 @@
   }
 
   // ── Streamlit component protocol ─────────────────────────────────────────
+  let lastSentNonce = null;   // 서버가 저장을 확인(ack)해야만 입력을 비운다 — 입력 유실 방지
   window.addEventListener("message", function (e) {
     const d = e.data;
     if (!d || d.type !== "streamlit:render") return;
@@ -87,6 +88,11 @@
     members = args.members || [];
     editor.placeholder = args.placeholder || "";
     hintEl.textContent = args.hint || "";
+    if (lastSentNonce !== null && args.ack_nonce === lastSentNonce) {
+      editor.value = "";
+      lastSentNonce = null;
+      hide();
+    }
     if (d.theme) {
       const r = document.documentElement.style;
       r.setProperty("--bg", d.theme.backgroundColor);
@@ -203,13 +209,19 @@
   saveBtn.addEventListener("click", function () {
     const text = editor.value;
     if (!text.trim()) return;
+    lastSentNonce = Date.now();
     send("streamlit:setComponentValue", {
       dataType: "json",
-      value: { action: "save", text: text, nonce: Date.now() },
+      value: { action: "save", text: text, nonce: lastSentNonce },
     });
-    editor.value = "";
+    // 여기서 editor를 비우지 않는다 — 서버 ack(render의 ack_nonce)가 와야 비운다.
     hide();
   });
+
+  // textarea를 세로로 늘리면 iframe 높이도 따라오도록
+  try {
+    new ResizeObserver(function () { setHeight(); }).observe(editor);
+  } catch (e) {}
 })();
 </script>
 </body>

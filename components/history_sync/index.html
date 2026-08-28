@@ -17,12 +17,19 @@
   send("streamlit:componentReady", { apiVersion: 1 });
   send("streamlit:setFrameHeight", { height: 0 });
 
-  window.parent.addEventListener("popstate", function () {
+  // iframe 교체 시 이전 realm의 리스너 엔트리가 parent에 누적되지 않도록
+  // 핸들러 참조를 parent에 저장해 제거 후 재등록한다.
+  const P = window.parent;
+  if (P.__histSyncHandler) {
+    try { P.removeEventListener("popstate", P.__histSyncHandler); } catch (e) {}
+  }
+  P.__histSyncHandler = function () {
     send("streamlit:setComponentValue", {
       dataType: "json",
-      value: { search: window.parent.location.search, nonce: Date.now() },
+      value: { search: P.location.search, nonce: Date.now() },
     });
-  });
+  };
+  P.addEventListener("popstate", P.__histSyncHandler);
 })();
 </script>
 </body>

@@ -130,9 +130,10 @@ _CAPTION_LAYER_JS = r"""
 
   const old = D.getElementById("cap-layer-style");
   if (old) old.remove();
-  if (!D.getElementById("cap-layer-style-v2")) {
-    const s = D.createElement("style");
-    s.id = "cap-layer-style-v2";
+  {
+    // 매 실행 textContent를 갱신한다 — skip-if-exists면 열린 세션에 CSS 수정이 반영되지 않는다
+    let s = D.getElementById("cap-layer-style-v2");
+    if (!s) { s = D.createElement("style"); s.id = "cap-layer-style-v2"; D.head.appendChild(s); }
     s.textContent = [
       // 하단 바: 생략 표시(⋯)와 접기/펼치기 기호 — 보이는 내용 아래, 아래 테두리 위
       ".cap-bottom{position:absolute;left:1px;right:1px;bottom:1px;display:flex;align-items:center;",
@@ -148,14 +149,14 @@ _CAPTION_LAYER_JS = r"""
       ".cap-mini-badge{position:absolute;left:0;display:none;align-items:center;gap:6px;",
       "color:#8a8984;cursor:pointer;padding:3px 9px;border-radius:12px;font-size:12.5px;z-index:8;}",
       ".cap-mini-badge:hover{background:rgba(128,128,128,.15);color:#555;}",
+      // pointer-events: 숨김 상태의 아이콘이 다른 화면 위에서 클릭을 가로채지 않도록
       ".cap-hover-icon{position:absolute;width:26px;height:26px;display:flex;align-items:center;",
       "justify-content:center;border-radius:6px;cursor:pointer;color:#8a8984;opacity:0;",
-      "transition:opacity .18s ease;z-index:50;}",
-      ".cap-hover-icon.show{opacity:1;}",
+      "pointer-events:none;transition:opacity .18s ease;z-index:50;}",
+      ".cap-hover-icon.show{opacity:1;pointer-events:auto;}",
       ".cap-hover-icon:hover{background:rgba(128,128,128,.15);color:#555;}",
       ".cap-abs{transition:top .2s ease;}",
     ].join("");
-    D.head.appendChild(s);
   }
 
   const railMarker = D.querySelector(".caption-rail-marker");
@@ -190,15 +191,15 @@ _CAPTION_LAYER_JS = r"""
       bar.className = "cap-bottom";
       bar.innerHTML = '<span class="cap-ell">⋯</span><span class="cap-chev"></span>';
       box.appendChild(bar);
-      bar.querySelector(".cap-chev").addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        if (P.__capState[key] === "expanded") {
-          P.__capState[key] = "collapsed";
-          if (P.__lastOpen === key) P.__lastOpen = null;
-        } else { P.__capState[key] = "expanded"; P.__lastOpen = key; }
-        layout();
-      });
     }
+    bar.querySelector(".cap-chev").onclick = (ev) => {   // 매 실행 재할당 (realm 사망 대비)
+      ev.stopPropagation();
+      if (P.__capState[key] === "expanded") {
+        P.__capState[key] = "collapsed";
+        if (P.__lastOpen === key) P.__lastOpen = null;
+      } else { P.__capState[key] = "expanded"; P.__lastOpen = key; }
+      layout();
+    };
     let minBtn = box.querySelector(".cap-min");
     if (!minBtn) {
       minBtn = D.createElement("div");
@@ -206,13 +207,13 @@ _CAPTION_LAYER_JS = r"""
       minBtn.textContent = "<";
       minBtn.title = "완전 접기";
       box.appendChild(minBtn);
-      minBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        P.__capState[key] = "mini";
-        if (P.__lastOpen === key) P.__lastOpen = null;
-        layout();
-      });
     }
+    minBtn.onclick = (ev) => {                            // 매 실행 재할당
+      ev.stopPropagation();
+      P.__capState[key] = "mini";
+      if (P.__lastOpen === key) P.__lastOpen = null;
+      layout();
+    };
     return { box, bar };
   }
 
@@ -226,12 +227,14 @@ _CAPTION_LAYER_JS = r"""
         + '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
         + '<span class="cap-cnt"></span>';
       railCol.appendChild(b);
-      b.addEventListener("click", () => {
-        P.__capState[key] = "expanded";
-        P.__lastOpen = key;
-        layout();
-      });
     }
+    // 리스너는 매 실행마다 onclick으로 재할당한다 — 이 요소가 이전 iframe이 만든
+    // 것이면 그 realm의 addEventListener 핸들러는 이미 죽어 있다.
+    b.onclick = () => {
+      P.__capState[key] = "expanded";
+      P.__lastOpen = key;
+      layout();
+    };
     b.querySelector(".cap-cnt").textContent = count;
     return b;
   }
@@ -339,20 +342,21 @@ _CAPTION_LAYER_JS = r"""
                  icon: D.getElementById("cap-icon-" + a.key) };
       });
     };
-    if (!P.__capMoveBound) {
-      P.__capMoveBound = true;
-      P.addEventListener("mousemove", (ev) => {
-        const zones = P.__capComputeZones ? P.__capComputeZones() : [];
-        for (const z of zones) {
-          if (!z.icon) continue;
-          const inside = ev.pageY >= z.top && ev.pageY < z.bottom
-            && ev.pageX >= z.left && ev.pageX <= z.right + 34;
-          z.icon.style.left = (z.right - 26) + "px";
-          z.icon.style.top = (z.top + 2) + "px";
-          z.icon.classList.toggle("show", inside);
-        }
-      });
+    if (P.__capMoveHandler) {
+      try { P.removeEventListener("mousemove", P.__capMoveHandler); } catch (e) {}
     }
+    P.__capMoveHandler = (ev) => {
+      const zones = P.__capComputeZones ? P.__capComputeZones() : [];
+      for (const z of zones) {
+        if (!z.icon) continue;
+        const inside = ev.pageY >= z.top && ev.pageY < z.bottom
+          && ev.pageX >= z.left && ev.pageX <= z.right + 34;
+        z.icon.style.left = (z.right - 26) + "px";
+        z.icon.style.top = (z.top + 2) + "px";
+        z.icon.classList.toggle("show", inside);
+      }
+    };
+    P.addEventListener("mousemove", P.__capMoveHandler);
   }
 
   function run() {
@@ -365,7 +369,21 @@ _CAPTION_LAYER_JS = r"""
   }
   setTimeout(run, 350);
   setTimeout(run, 1300);
-  P.addEventListener("resize", () => layout());
+  // Plotly 로드·컴포저 높이 변화·expander·React 재조정 등 크기 변화를 감지해 재배치.
+  // 이전 realm의 observer는 disconnect 후 새로 등록한다.
+  if (P.__capResizeObserver) {
+    try { P.__capResizeObserver.disconnect(); } catch (e) {}
+  }
+  try {
+    P.__capResizeObserver = new P.ResizeObserver(() => layout());
+    P.__capResizeObserver.observe(mainCol);
+    P.__capResizeObserver.observe(railCol);
+  } catch (e) {}
+  if (P.__capResizeHandler) {
+    try { P.removeEventListener("resize", P.__capResizeHandler); } catch (e) {}
+  }
+  P.__capResizeHandler = () => layout();
+  P.addEventListener("resize", P.__capResizeHandler);
 })();
 """
 
@@ -427,11 +445,16 @@ def _render_caption_item(c: dict, me: str):
             cancel = col_cancel.form_submit_button("취소")
         if ok:
             quote, text = split_quote(raw)
-            if text.strip():
-                update_caption(cid, me, text=text, quote=quote,
-                               mentions=parse_mentions(raw, _mention_targets()))
-            st.session_state.pop(f"edit_cap_{cid}", None)
-            st.rerun()
+            if not text.strip():
+                st.toast("캡션 내용을 입력해 주세요 — 수정 상태를 유지합니다.")
+            else:
+                result = update_caption(cid, me, text=text, quote=quote,
+                                        mentions=parse_mentions(raw, _mention_targets()))
+                if "error" in result:
+                    st.toast(f"수정 실패: {result['error']}")
+                else:
+                    st.session_state.pop(f"edit_cap_{cid}", None)
+                    st.rerun()
         if cancel:
             st.session_state.pop(f"edit_cap_{cid}", None)
             st.rerun()
@@ -451,16 +474,21 @@ def _render_caption_item(c: dict, me: str):
             st.session_state[f"edit_cap_{cid}"] = True
             st.rerun()
         if col_del.button("🗑 삭제", key=f"cd_{cid}"):
-            delete_caption(cid, me)
-            st.rerun()
+            result = delete_caption(cid, me)
+            if "error" in result:
+                st.toast(f"삭제 실패: {result['error']}")
+            else:
+                st.rerun()
     st.markdown("---")
 
 
-def _handle_caption_save(screen: str, block_key: str, label: str, raw: str, me: str):
+def _handle_caption_save(screen: str, block_key: str, label: str, raw: str,
+                         me: str) -> bool:
+    """저장 성공 여부를 반환한다. 실패 시 컴포넌트에 ack가 가지 않아 입력이 보존된다."""
     quote, text = split_quote(raw)
     if not text.strip():
         st.toast("캡션 내용을 입력해 주세요 ('>' 인용만으로는 저장되지 않습니다).")
-        return
+        return False
     mentions = parse_mentions(raw, _mention_targets())
     add_caption(screen, block_key, label, text, me, mentions, quote)
     if AGENT_PROFILE["profile_id"] in mentions:
@@ -476,7 +504,7 @@ def _handle_caption_save(screen: str, block_key: str, label: str, raw: str, me: 
                         AGENT_PROFILE["profile_id"], [me], "")
     else:
         st.toast("캡션이 저장되었습니다.")
-    st.rerun()
+    return True
 
 
 def caption_anchor(block_key: str):
@@ -489,11 +517,12 @@ def caption_rail(screen: str, blocks: list[tuple[str, str]]):
     """우측 캡션 레일: 블록별 스레드 카드. 위치·접기/펼치기·겹침은 JS 레이어가 제어."""
     me = _current_profile_id()
     st.markdown('<span class="caption-rail-marker"></span>', unsafe_allow_html=True)
+    import html as _html
     for key, label in blocks:
         caps = list_for_block(key)
         with st.container(border=True):
             st.markdown(f'<span class="cap-wrap-marker" data-key="{key}"></span>'
-                        f'<div class="cap-head">💬 <b>{label}</b> · {len(caps)}</div>',
+                        f'<div class="cap-head">💬 <b>{_html.escape(label)}</b> · {len(caps)}</div>',
                         unsafe_allow_html=True)
             for c in caps:
                 _render_caption_item(c, me)
@@ -502,12 +531,17 @@ def caption_rail(screen: str, blocks: list[tuple[str, str]]):
                 placeholder=("> 인용문 붙여넣기 · @ 멘션 검색\n"
                              "@Agent 멘션 시 Agent가 확인 후 답글을 남깁니다."),
                 hint="'>' 줄 = 인용 · '@' = 멘션 · @Agent = 질문/요청",
+                ack_nonce=st.session_state.get(f"mc_ack_{key}"),
                 key=f"mc_{key}", default=None)
             if value and value.get("action") == "save":
-                nonce_key = f"mc_nonce_{key}"
-                if st.session_state.get(nonce_key) != value["nonce"]:
-                    st.session_state[nonce_key] = value["nonce"]
-                    _handle_caption_save(screen, key, label, value["text"], me)
+                # seen: 재처리 방지 / ack: 저장 '성공' 시에만 — 컴포넌트는 ack를 받아야
+                # 입력을 비우므로, 검증 실패나 예외 시 사용자의 입력이 유실되지 않는다
+                if st.session_state.get(f"mc_seen_{key}") != value["nonce"]:
+                    st.session_state[f"mc_seen_{key}"] = value["nonce"]
+                    saved = _handle_caption_save(screen, key, label, value["text"], me)
+                    if saved:
+                        st.session_state[f"mc_ack_{key}"] = value["nonce"]
+                        st.rerun()
 
 
 def caption_layer(blocks: list[tuple[str, str]]):
@@ -517,9 +551,13 @@ def caption_layer(blocks: list[tuple[str, str]]):
     - 접기(150px)/펼치기 chevron(︿/﹀), 완전 접기(헤더만)
     - 겹침: 가장 최근에 연 캡션을 펼치고, 접기 높이로도 겹치는 캡션은 완전 접기"""
     import json as _json
+    st.session_state["_cap_render_nonce"] = st.session_state.get("_cap_render_nonce", 0) + 1
     config = {
         "blocks": [{"key": k, "count": len(list_for_block(k))} for k, _ in blocks],
         "focus": st.session_state.get("goto_block"),
+        # rerun마다 값이 달라져 iframe srcdoc이 교체되고 스크립트가 반드시 재실행된다
+        # (blocks/focus가 같으면 재실행이 보장되지 않아 편집 진입 후 스타일이 유실됨)
+        "nonce": st.session_state["_cap_render_nonce"],
     }
     components.html("<script>const CFG = " + _json.dumps(config) + ";\n" + _CAPTION_LAYER_JS
                     + "</script>", height=0)
@@ -1059,7 +1097,8 @@ def _navigate_to_caption(c: dict):
     key = c["block_key"]
     if key.startswith("card_"):
         st.session_state["selected_signal_id"] = key[len("card_"):]
-    elif key.startswith(("reasons_", "chart_", "evidence_")):
+    elif key.startswith(("reasons_", "chart_", "evidence_",
+                         "unknowns_", "policy_", "playbook_")):
         st.session_state["selected_signal_id"] = key.split("_", 1)[1]
     elif key.startswith("fu_"):
         st.session_state["selected_followup_id"] = key[len("fu_"):]

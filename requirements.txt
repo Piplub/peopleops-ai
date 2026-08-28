@@ -1,7 +1,7 @@
 pandas>=2.2
 numpy>=1.26
 PyYAML>=6.0
-streamlit>=1.37
+streamlit>=1.62,<1.70   # 캡션 레이어가 내부 DOM(testid) 구조에 의존 — 1.62에서 검증됨
 plotly>=5.22
 anthropic>=1.0
 python-dotenv>=1.0
