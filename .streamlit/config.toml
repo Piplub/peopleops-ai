@@ -1,0 +1,91 @@
+# Streamlit 네이티브 테마.
+# 토큰 스케일은 Untitled UI React(MIT)와 shadcn/ui(MIT)의 스펙을 참고해 구성했다
+# (THIRD_PARTY_NOTICES.md 참조). 여기서 정의한 값이 CSS 토큰(assets/theme.css)과
+# 짝을 이루므로 한쪽만 바꾸지 말 것.
+
+[server]
+enableStaticServing = true      # static/ → app/static/ 로 서빙 (폰트 셀프 호스팅)
+
+# 한글은 Streamlit 기본 폰트 스택에 없어 OS 폴백(맑은고딕/애플고딕)으로 떨어진다.
+# 자간·웨이트가 무너지는 가장 큰 원인이라 셀프 호스팅으로 고정한다.
+# 주의: fontFaces 변경은 서버 재시작이 필요하다 (다른 테마 옵션은 핫리로드).
+[[theme.fontFaces]]
+family = "Pretendard"
+url = "app/static/fonts/Pretendard-Regular.woff2"
+weight = 400
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Pretendard"
+url = "app/static/fonts/Pretendard-SemiBold.woff2"
+weight = 600
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Pretendard"
+url = "app/static/fonts/Pretendard-Bold.woff2"
+weight = 700
+style = "normal"
+
+[theme]
+base = "light"
+font = "Pretendard, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+headingFont = "Pretendard, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+
+# 타입 스케일 (Untitled UI: 12/14/16/18/20 → 24/30/36).
+# 한글은 라틴보다 line-height를 넉넉히 잡아야 읽힌다 — theme.css에서 1.6으로 보정.
+baseFontSize = 15
+baseFontWeight = 400
+headingFontSizes = ["1.875rem", "1.5rem", "1.25rem", "1.0625rem", "1rem", "0.9375rem"]
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+
+# 색: neutral 램프(Tailwind v4 OKLCH — shadcn/Untitled 공통 기반) + 인디고 액센트 1개
+primaryColor = "#6366F1"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#FAFAFA"
+textColor = "#171717"
+linkColor = "#4F46E5"
+linkUnderline = false
+codeBackgroundColor = "#F5F5F5"
+codeTextColor = "#404040"
+
+# 형태: 카드 12px > 버튼 8px (중첩 radius — 안쪽이 항상 바깥보다 작다)
+baseRadius = "0.75rem"
+buttonRadius = "0.5rem"
+borderColor = "#E5E5E5"
+showWidgetBorder = true
+showSidebarBorder = true
+dataframeBorderColor = "#E5E5E5"
+dataframeHeaderBackgroundColor = "#FAFAFA"
+
+# 지표(metric) 강조
+metricValueFontSize = "1.875rem"
+metricValueFontWeight = 700
+
+# 차트 색: 색각 이상 안전(Okabe-Ito 기반). 흰 배경에서 대비가 무너지는 노랑은 제외.
+chartCategoricalColors = ["#4F46E5", "#D55E00", "#009E73", "#CC79A7", "#0072B2", "#E69F00"]
+chartSequentialColors = ["#EEF2FF", "#E0E7FF", "#C7D2FE", "#A5B4FC", "#818CF8", "#6366F1", "#4F46E5", "#4338CA", "#3730A3", "#312E81"]
+
+# 시맨틱 토큰 — 우선순위 칩이 이 세트를 그대로 쓴다 (bg-50 / text-700 / ring-200 3중주)
+redColor = "#DC2626"
+redBackgroundColor = "#FEF2F2"
+redTextColor = "#B91C1C"
+orangeColor = "#EA580C"
+orangeBackgroundColor = "#FFF7ED"
+orangeTextColor = "#C2410C"
+greenColor = "#16A34A"
+greenBackgroundColor = "#F0FDF4"
+greenTextColor = "#15803D"
+blueColor = "#2563EB"
+blueBackgroundColor = "#EFF6FF"
+blueTextColor = "#1D4ED8"
+violetColor = "#7C3AED"
+violetBackgroundColor = "#F5F3FF"
+violetTextColor = "#6D28D9"
+grayColor = "#737373"
+grayBackgroundColor = "#FAFAFA"
+grayTextColor = "#525252"
+
+[theme.sidebar]
+backgroundColor = "#FAFAFA"
+borderColor = "#E5E5E5"

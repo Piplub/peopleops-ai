@@ -6,6 +6,7 @@ AI는 Detect→Explain→Investigate→Draft까지, Review→Judge→Communicate
 """
 from __future__ import annotations
 
+import html
 import os
 from datetime import date
 from pathlib import Path
@@ -99,10 +100,10 @@ def restore_screen():
 
 
 def priority_chip(priority: str) -> str:
+    """우선순위 칩 — 배경/텍스트/링을 같은 색 계열 3단계로 (bg-50 / text-700 / ring-200)."""
     label = PRIORITY_LABEL_KO.get(priority, "")
-    dot = PRIORITY_DOT.get(priority, C_MUTED)
-    return (f'<span style="font-weight:600;">'
-            f'<span style="color:{dot};">●</span> {priority} · {label}</span>')
+    return (f'<span class="po-chip" data-priority="{html.escape(priority)}">'
+            f'{html.escape(priority)} · {html.escape(label)}</span>')
 
 
 def _current_profile_id() -> str:
@@ -427,6 +428,53 @@ def go_to(screen: str, **selection) -> None:
     st.rerun()
 
 
+@st.cache_data(show_spinner=False)
+def _theme_css(_mtime: float) -> str:
+    """디자인 토큰·컴포넌트 CSS.
+
+    mtime을 캐시 키로 받는다 — 내용만 캐시하면 파일을 고쳐도 반영되지 않는다
+    (주입 스타일은 매 실행 갱신되어야 한다는 규칙과 같은 이유).
+    """
+    return (_APP_ROOT / "assets" / "theme.css").read_text(encoding="utf-8")
+
+
+def inject_theme() -> None:
+    """매 실행 단일 <style> 블록으로 주입 (skip-if-exists 금지 — 수정이 반영되어야 한다).
+
+    st.html()은 이 버전에서 <style>을 DOM에 남기지 않아 markdown 경로를 쓴다.
+    """
+    css_path = _APP_ROOT / "assets" / "theme.css"
+    st.markdown(f"<style>{_theme_css(css_path.stat().st_mtime)}</style>",
+                unsafe_allow_html=True)
+
+
+def _card_metric(signal, flat: dict) -> str:
+    """카드 하단 지표 — 지표 종류에 따라 표시할 값이 다르다. 없으면 생략."""
+    if signal.metric == "overtime_avg" and "recent_avg" in flat:
+        delta = flat.get("increase_pct")
+        delta_txt = (f'<span class="po-metric-label">vs 이전 12주 '
+                     f'{"+" if isinstance(delta, (int, float)) and delta >= 0 else ""}'
+                     f'{delta}%</span>') if isinstance(delta, (int, float)) else ""
+        return (f'<div class="po-card-metrics">'
+                f'<span class="po-metric-value">{flat["recent_avg"]}h</span> {delta_txt}</div>')
+    if signal.metric == "leave_day_rate" and "leave_day_rate_recent" in flat:
+        return (f'<div class="po-card-metrics">'
+                f'<span class="po-metric-value">{flat["leave_day_rate_recent"]}%</span> '
+                f'<span class="po-metric-label">최근 4주 연차 사용일 비율</span></div>')
+    if signal.metric == "late_count" and "late_count" in flat:
+        return (f'<div class="po-card-metrics">'
+                f'<span class="po-metric-value">{flat["late_count"]}명</span> '
+                f'<span class="po-metric-label">해당 일자 지각</span></div>')
+    return ""
+
+
+def first_render() -> str:
+    """진입 애니메이션 게이트. rerun마다 재생되면 필터 한 번에 화면이 뿌옇게 다시 뜬다."""
+    seen = st.session_state.get("_entered", False)
+    st.session_state["_entered"] = True
+    return "0" if seen else "1"
+
+
 def _sanitize_avatar(value: str, fallback: str) -> str:
     """아바타는 st.chat_message에 그대로 전달되므로 이모지 1자만 허용한다.
 
@@ -577,12 +625,11 @@ def caption_rail(screen: str, blocks: list[tuple[str, str]]):
     """우측 캡션 레일: 블록별 스레드 카드. 위치·접기/펼치기·겹침은 JS 레이어가 제어."""
     me = _current_profile_id()
     st.markdown('<span class="caption-rail-marker"></span>', unsafe_allow_html=True)
-    import html as _html
     for key, label in blocks:
         caps = list_for_block(key)
         with st.container(border=True):
             st.markdown(f'<span class="cap-wrap-marker" data-key="{key}"></span>'
-                        f'<div class="cap-head">💬 <b>{_html.escape(label)}</b> · {len(caps)}</div>',
+                        f'<div class="cap-head">💬 <b>{html.escape(label)}</b> · {len(caps)}</div>',
                         unsafe_allow_html=True)
             for c in caps:
                 _render_caption_item(c, me)
@@ -774,23 +821,14 @@ def render_overview(bundle):
     st.caption("priority는 위험도가 아니라 **HR 검토 우선순위**입니다.")
 
     # 카드 전체가 클릭 대상: 안의 버튼을 투명 오버레이로 늘려 덮는다.
-    # 호버색은 서버에서 테마를 추측하지 않고 CSS light-dark()로 클라이언트가 결정한다
-    # (서버측 감지가 틀리면 라이트 모드에 흰색이 입혀져 아무 변화도 안 보인다).
-    hover_rgba = "light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.07))"
+    # hover 시각효과는 po-card(theme.css)가 담당한다.
     # 주의: 이 Streamlit 버전은 bordered container가 stLayoutWrapper로 렌더된다.
     # :has()를 직계 자식 체인으로 한정해 조상 wrapper가 함께 매칭되는 것을 막는다.
     card_sel = ('div[data-testid="stLayoutWrapper"]:has(> div[data-testid="stVerticalBlock"] '
                 '> div[data-testid="stElementContainer"] > div[data-testid="stMarkdown"] '
                 '.signal-card-marker)')
     st.markdown(f"""<style>
-    {card_sel} {{
-        position: relative; cursor: pointer;
-        transition: background-color .3s ease;
-    }}
-    {card_sel}:hover {{
-        background-color: rgba(128, 128, 128, 0.12);   /* light-dark() 미지원 fallback */
-        background-color: {hover_rgba};
-    }}
+    {card_sel} {{ position: relative; cursor: pointer; }}
     /* absolute의 기준이 되는 positioned 조상이 stElementContainer(자체 relative)라서
        stButton이 아니라 그 컨테이너를 카드 전체로 늘려야 오버레이가 된다 */
     {card_sel} div[data-testid="stElementContainer"]:has(> div[data-testid="stButton"]) {{
@@ -806,15 +844,25 @@ def render_overview(bundle):
     }}
     </style>""", unsafe_allow_html=True)
 
-    for s in bundle.signals:
+    # 시그니처 요소: border beam은 최우선 신호 한 건에만 (화면당 1개 제한).
+    beam_id = next((x.signal_id for x in bundle.signals if x.priority == "HIGH"), None)
+    entered = first_render()
+
+    for idx, s in enumerate(bundle.signals):
+        flat = s.evidence_flat()
         with st.container(border=True):
-            st.markdown(f'<span class="signal-card-marker"></span>'
-                        f'<span id="anchor-card_{s.signal_id}"></span>',
-                        unsafe_allow_html=True)
-            st.markdown(f"{priority_chip(s.priority)} — **{s.target} · {s.name_ko}**",
-                        unsafe_allow_html=True)
-            for reason in s.detection_reasons[:2]:
-                st.caption(f"· {reason}")
+            st.markdown(
+                f'<span class="signal-card-marker"></span>'
+                f'<span id="anchor-card_{s.signal_id}"></span>'
+                f'<div class="po-stagger" data-first="{entered}" style="--i:{idx}">'
+                f'  <div class="po-card" data-beam="{1 if s.signal_id == beam_id else 0}">'
+                f'    <div class="po-card-head">{priority_chip(s.priority)}</div>'
+                f'    <p class="po-card-title">{html.escape(s.target)} · {html.escape(s.name_ko)}</p>'
+                f'    <p class="po-card-sub">{html.escape(s.detection_reasons[0]) if s.detection_reasons else ""}</p>'
+                f'    {_card_metric(s, flat)}'
+                f'  </div>'
+                f'</div>',
+                unsafe_allow_html=True)
             if st.button("상세 분석", key=f"detail_{s.signal_id}"):
                 go_to(SCREEN_SIGNAL, selected_signal_id=s.signal_id)
 
@@ -1291,6 +1339,7 @@ def _apply_browser_navigation():
 
 def main():
     st.set_page_config(page_title="PeopleOps AI", page_icon="📊", layout="wide")
+    inject_theme()
     _load_hosted_secrets()
 
     if "nav_target" in st.session_state:

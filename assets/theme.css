@@ -1,0 +1,254 @@
+/* PeopleOps AI — 디자인 토큰 + 컴포넌트 스타일
+ *
+ * 스케일·시맨틱 네이밍은 Untitled UI React(MIT)와 shadcn/ui(MIT)의 스펙을 참고했다.
+ * 값은 이 프로젝트에 맞게 조정한 것이며, 코드를 복사한 것이 아니다.
+ * (THIRD_PARTY_NOTICES.md 참조)
+ *
+ * 원칙
+ *  - 테두리는 border가 아니라 ring(inset box-shadow) — 레이아웃 시프트 0
+ *  - 고도는 blur가 아니라 1px 헤어라인으로 표현, 그림자는 xs/sm만
+ *  - hover는 새 색을 만들지 않고 기존 토큰의 알파만 조정
+ *  - 무한 반복 애니메이션은 화면당 1개 (HIGH 시그널 카드의 border beam)
+ */
+
+:root {
+  /* ── 색: neutral 램프 (Tailwind v4 OKLCH 기반 — shadcn/Untitled 공통) ── */
+  --n-50:  #FAFAFA;  --n-100: #F5F5F5;  --n-200: #E5E5E5;  --n-300: #D4D4D4;
+  --n-400: #A3A3A3;  --n-500: #737373;  --n-600: #525252;  --n-700: #404040;
+  --n-800: #262626;  --n-900: #171717;  --n-950: #0A0A0A;
+
+  /* 텍스트 4단계 위계 (대시보드는 2단계로 부족하다) */
+  --text-primary:    var(--n-900);
+  --text-secondary:  var(--n-700);
+  --text-tertiary:   var(--n-600);
+  --text-quaternary: var(--n-500);
+
+  /* 배경 4단계 */
+  --bg-primary:    #FFFFFF;
+  --bg-secondary:  var(--n-50);
+  --bg-tertiary:   var(--n-100);
+  --bg-quaternary: var(--n-200);
+
+  /* 테두리 3단계 */
+  --border-primary:   var(--n-300);
+  --border-secondary: var(--n-200);
+  --border-tertiary:  var(--n-100);
+
+  /* 액센트 — 화면 전체에서 유일한 유채색 계열 */
+  --accent-50:  #EEF2FF;  --accent-100: #E0E7FF;  --accent-200: #C7D2FE;
+  --accent-500: #6366F1;  --accent-600: #4F46E5;  --accent-700: #4338CA;
+
+  /* ── 간격: 4px 배수만. 비스케일 값(14px, 18px)이 아마추어해 보이는 원인 ── */
+  --s-1: 4px;  --s-2: 8px;   --s-3: 12px;  --s-4: 16px;
+  --s-5: 20px; --s-6: 24px;  --s-8: 32px;  --s-10: 40px;
+
+  /* ── radius: 중첩 규칙 — 바깥이 항상 안쪽보다 크다 ── */
+  --r-sm: 6px;   --r-md: 8px;   --r-lg: 12px;  --r-full: 9999px;
+
+  /* ── 그림자: 낮은 알파 + 다층. lg 이상은 떠 있는 것(팝오버)에만 ── */
+  --shadow-xs: 0 1px 2px rgb(10 10 10 / 0.05);
+  --shadow-sm: 0 1px 3px rgb(10 10 10 / 0.08), 0 1px 2px -1px rgb(10 10 10 / 0.06);
+  --shadow-md: 0 4px 6px -1px rgb(10 10 10 / 0.07), 0 2px 4px -2px rgb(10 10 10 / 0.05);
+  --shadow-lg: 0 12px 16px -4px rgb(10 10 10 / 0.08), 0 4px 6px -2px rgb(10 10 10 / 0.03);
+
+  /* ── 모션: 작은 요소는 짧게, 큰 요소는 길게 ── */
+  --ease-out: cubic-bezier(.16, 1, .3, 1);    /* 진입·확장 */
+  --ease-std: cubic-bezier(.4, 0, .2, 1);     /* hover·색상·그림자 */
+  --dur-1: 120ms;   /* 칩·아이콘 */
+  --dur-2: 180ms;   /* 카드 elevation */
+  --dur-3: 320ms;   /* 진입·아코디언 */
+}
+
+/* 한글은 라틴보다 line-height를 넉넉히 잡아야 읽힌다 */
+html, body, [class*="st-"] { -webkit-font-smoothing: antialiased; }
+.stMarkdown p, .stMarkdown li { line-height: 1.65; color: var(--text-secondary); }
+.stCaption, [data-testid="stCaptionContainer"] { color: var(--text-quaternary) !important; }
+
+/* 제목: 36px 미만은 tracking 0, 그 이상만 -2% (Untitled UI 규칙).
+   한글은 자간을 좁히면 조밀해 보이므로 -1%만 적용한다. */
+h1 { letter-spacing: -0.01em; color: var(--text-primary); }
+h2, h3 { letter-spacing: -0.005em; color: var(--text-primary); }
+
+/* 숫자는 항상 등폭 — 자릿수가 흔들리면 표·지표가 즉시 싸구려로 보인다 */
+[data-testid="stMetricValue"], .stDataFrame, .po-num, .po-metric-value,
+table td, table th {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* ── 시그널 카드 ─────────────────────────────────────────────────────
+   헤어라인 ring + 위쪽에서 들어오는 미세한 광원. 그림자로 띄우지 않는다. */
+.po-card {
+  position: relative;
+  border-radius: var(--r-lg);
+  padding: var(--s-5) var(--s-6);
+  background:
+    radial-gradient(120% 80% at 50% -25%, rgb(99 102 241 / 0.05), transparent 62%),
+    var(--bg-primary);
+  box-shadow: inset 0 0 0 1px var(--border-secondary), var(--shadow-xs);
+  transition: box-shadow var(--dur-2) var(--ease-std),
+              transform var(--dur-2) var(--ease-std);
+}
+.po-card:hover {
+  transform: translateY(-2px);   /* 4px 이상은 둥둥 떠 보인다 */
+  box-shadow: inset 0 0 0 1px var(--accent-200), var(--shadow-md);
+}
+
+.po-card-title {
+  font-size: 1rem; font-weight: 600; color: var(--text-primary);
+  line-height: 1.4; margin: 0 0 var(--s-1);
+}
+.po-card-sub { font-size: 0.875rem; color: var(--text-tertiary); margin: 0; }
+.po-metric-value {
+  font-size: 1.75rem; font-weight: 700; color: var(--text-primary);
+  line-height: 1.2; letter-spacing: -0.01em;
+}
+.po-metric-label { font-size: 0.75rem; color: var(--text-quaternary); }
+.po-card-head { margin-bottom: var(--s-3); }
+.po-card-metrics {
+  display: flex; align-items: baseline; gap: var(--s-2);
+  margin-top: var(--s-4); padding-top: var(--s-3);
+  border-top: 1px solid var(--border-tertiary);
+}
+
+/* 카드를 감싼 Streamlit bordered container의 테두리·패딩 제거 — po-card의 ring이
+   유일한 경계가 되게 한다(이중 테두리 방지). 테두리를 그리는 건 stLayoutWrapper가
+   아니라 그 안의 stVerticalBlock이며, :has()는 조상까지 매칭되므로 직계 자식
+   체인으로 한정한다. */
+div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"]
+    > div[data-testid="stMarkdown"] .signal-card-marker) {
+  border: none !important;
+  padding: 0 !important;
+  background: transparent !important;
+}
+
+/* ── 우선순위 칩: bg-50 / text-700 / ring-200 3중주 ────────────────── */
+.po-chip {
+  display: inline-flex; align-items: center; gap: var(--s-1);
+  padding: 2px 10px; border-radius: var(--r-full);
+  font-size: 0.75rem; font-weight: 600; line-height: 1.5;
+  box-shadow: inset 0 0 0 1px var(--chip-ring, var(--n-200));
+  background: var(--chip-bg, var(--n-50));
+  color: var(--chip-fg, var(--n-700));
+  white-space: nowrap;
+}
+.po-chip::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--chip-dot, var(--n-400)); flex: none;
+}
+.po-chip[data-priority="HIGH"]         { --chip-bg:#FEF2F2; --chip-fg:#B91C1C; --chip-ring:#FECACA; --chip-dot:#DC2626; }
+.po-chip[data-priority="ATTENTION"]    { --chip-bg:#FFF7ED; --chip-fg:#C2410C; --chip-ring:#FED7AA; --chip-dot:#EA580C; }
+.po-chip[data-priority="CANDIDATE"]    { --chip-bg:#FAFAFA; --chip-fg:#525252; --chip-ring:#E5E5E5; --chip-dot:#A3A3A3; }
+.po-chip[data-priority="DATA_QUALITY"] { --chip-bg:#F5F3FF; --chip-fg:#6D28D9; --chip-ring:#DDD6FE; --chip-dot:#7C3AED; }
+
+/* ── 시그니처: HIGH 시그널 카드 하나에만 도는 border beam ──────────────
+   화면당 1개 제한. conic-gradient의 대부분을 투명하게 둬야 '빔'이 짧고 고급스럽다. */
+@property --po-beam-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+
+.po-card[data-beam="1"]::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  padding: 1px; pointer-events: none;
+  background: conic-gradient(from var(--po-beam-angle),
+      transparent 0deg 265deg, rgb(99 102 241 / 0.75) 330deg,
+      rgb(165 180 252 / 0.9) 352deg, transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  animation: po-beam 7s linear infinite;
+}
+@keyframes po-beam { to { --po-beam-angle: 360deg; } }
+
+/* ── 진입 애니메이션: 첫 렌더에만. rerun마다 재생되면 필터 한 번에 화면이 뿌예진다 ── */
+.po-stagger[data-first="1"] > * {
+  animation: po-enter var(--dur-3) var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+@keyframes po-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* ── 빈 상태: 회색 '데이터 없음'이 아니라 행동으로의 초대 ── */
+.po-empty {
+  display: flex; flex-direction: column; align-items: center; gap: var(--s-3);
+  padding: var(--s-10) var(--s-6); text-align: center;
+  border-radius: var(--r-lg);
+  background:
+    radial-gradient(circle at 1px 1px, rgb(10 10 10 / 0.05) 1px, transparent 0) 0 0 / 16px 16px,
+    var(--bg-primary);
+  box-shadow: inset 0 0 0 1px var(--border-secondary);
+}
+.po-empty-icon {
+  width: 44px; height: 44px; border-radius: var(--r-full);
+  display: grid; place-items: center; font-size: 20px;
+  background: linear-gradient(180deg, var(--n-50), var(--n-200));
+  box-shadow: inset 0 0 0 1px rgb(10 10 10 / 0.06);
+}
+.po-empty-title { font-size: 0.9375rem; font-weight: 600; color: var(--text-secondary); }
+.po-empty-desc  { font-size: 0.875rem; color: var(--text-quaternary); max-width: 34ch; }
+
+/* ── 로딩 스켈레톤 (상태를 나타내므로 무한 반복이 정당한 유일한 예외) ── */
+.po-skel {
+  background: linear-gradient(90deg, var(--n-100) 25%, var(--n-50) 37%, var(--n-100) 63%);
+  background-size: 200% 100%; border-radius: var(--r-sm);
+  animation: po-skel 1.4s ease-in-out infinite;
+}
+@keyframes po-skel { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+/* ── Streamlit 요소 보정 ── */
+[data-testid="stMetric"] {
+  background: var(--bg-primary); border-radius: var(--r-lg);
+  padding: var(--s-4) var(--s-5);
+  box-shadow: inset 0 0 0 1px var(--border-secondary), var(--shadow-xs);
+}
+[data-testid="stMetricLabel"] p { color: var(--text-quaternary) !important; font-size: 0.8125rem !important; }
+.stTabs [data-baseweb="tab"] { font-weight: 600; }
+[data-testid="stExpander"] details { border-radius: var(--r-md); }
+
+/* 포커스: 2px 솔리드 + 2px offset (Streamlit iframe 경계에서도 잘 보인다) */
+:where(button, [role="button"], a, input, textarea, select):focus-visible {
+  outline: 2px solid var(--accent-500);
+  outline-offset: 2px;
+}
+
+/* ── 접근성: 이동·스케일 애니메이션을 제거하되 최종 상태로 착지시킨다 ── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .po-card[data-beam="1"]::before { animation: none !important; }
+  .po-skel { animation: none !important; background: var(--n-100); }
+  .po-card:hover { transform: none; }
+}
+
+/* ── 사이드바 내비 ────────────────────────────────────────────────────
+   활성 항목을 솔리드 원색으로 칠하면 절제된 팔레트에서 혼자 튄다.
+   칩과 같은 3중주(연한 배경 + 진한 텍스트 + 링)로 낮춘다. */
+section[data-testid="stSidebar"] button[kind="primary"] {
+  background: var(--accent-50) !important;
+  color: var(--accent-700) !important;
+  box-shadow: inset 0 0 0 1px var(--accent-200) !important;
+  border: none !important;
+  font-weight: 600;
+}
+section[data-testid="stSidebar"] button[kind="primary"]:hover {
+  background: var(--accent-100) !important;
+  color: var(--accent-700) !important;
+}
+section[data-testid="stSidebar"] button[kind="secondary"] {
+  background: transparent !important;
+  box-shadow: inset 0 0 0 1px var(--border-secondary) !important;
+  border: none !important;
+  color: var(--text-secondary) !important;
+}
+section[data-testid="stSidebar"] button[kind="secondary"]:hover {
+  background: var(--bg-tertiary) !important;
+  color: var(--text-primary) !important;
+}
+
+/* KPI delta: Streamlit 기본 색 배지가 카드보다 강하다 — 텍스트만 남긴다 */
+[data-testid="stMetricDelta"] { background: transparent !important; padding: 0 !important; }
+[data-testid="stMetricDelta"] svg { height: 0.9em; width: 0.9em; }
