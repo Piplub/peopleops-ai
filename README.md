@@ -180,7 +180,7 @@ pip install -r requirements.txt
 python generate_data.py            # synthetic data 생성 (커밋본과 동일)
 python generate_data.py --check    # 재현성 검증
 
-pytest                             # 73 tests (LLM 통합 3건은 API 키 없으면 skip)
+pytest                             # 86 tests (LLM 통합 3건은 API 키 없으면 skip)
 
 streamlit run app.py               # API 키 없이: chat 제외 전 기능 동작
 ```
@@ -230,6 +230,8 @@ URL만으로 전체 기능을 체험할 수 있습니다 (키는 서버 측 Secr
 - 키워드 기반 retrieval은 2개 문서 규모에 맞춘 설계입니다 (대규모 문서는 별도 검색 인프라 필요).
 - 프로필은 작성자 표시용 데모 장치이며 인증·권한 관리가 아닙니다. 캡션 멘션은
   표시만 되고 알림은 발송되지 않습니다.
+- 캡션·팔로업 등 파일 store는 단일 사용자 데모용입니다 — 동시 쓰기 잠금이 없어
+  다중 사용자 동시 편집 환경에는 DB로의 교체가 필요합니다.
 - LLM 응답 품질·안전성은 통계적이므로, consequential한 사용에는 사람의 검토가 전제입니다.
 
 ## 11. 실제 기업 도입 시 필요한 calibration

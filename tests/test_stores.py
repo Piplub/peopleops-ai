@@ -29,7 +29,7 @@ def test_captions_roundtrip(tmp_path, monkeypatch):
     record = cp.add_caption("📊 오버뷰", "card_X", "테스트 카드",
                             "일정 요인 같습니다 — 확인 필요", "P001",
                             mentions=["P002"], quote="최근 4주 평균 8.9h")
-    assert record["caption_id"] == "CAP-0001"
+    assert record["caption_id"].startswith("CAP-") and len(record["caption_id"]) > 8
     found = cp.list_for_block("card_X")
     assert len(found) == 1
     assert found[0]["mentions"] == ["P002"] and found[0]["quote"]
@@ -70,6 +70,39 @@ def test_caption_ids_unique_after_delete(tmp_path, monkeypatch):
     ids = [x["caption_id"] for x in cp.load_captions()]
     assert len(ids) == len(set(ids)), ids
     assert c["caption_id"] not in (a["caption_id"], b["caption_id"])
+
+
+def test_repair_is_idempotent_and_tolerates_malformed(tmp_path, monkeypatch):
+    """두 번째 로드는 재저장하지 않고(idempotent), caption_id 누락/비문자 레코드도
+    전체 로드를 중단시키지 않고 새 ID를 받는다."""
+    import json as _json
+    from tools import captions as cp
+    path = tmp_path / "captions.json"
+    monkeypatch.setattr(cp, "CAPTIONS_PATH", path)
+    path.write_text(_json.dumps([
+        {"caption_id": None, "screen": "s", "block_key": "a", "block_label": "l",
+         "quote": "", "text": "ID 없음", "author_id": "P001", "mentions": [],
+         "read_by": [], "edited_at": None, "created_at": "2026-08-29T01:00:00"},
+        {"screen": "s", "block_key": "b", "block_label": "l", "quote": "",
+         "text": "ID 키 자체가 없음", "author_id": "P001", "mentions": [],
+         "read_by": [], "edited_at": None, "created_at": "2026-08-29T01:01:00"},
+    ], ensure_ascii=False), encoding="utf-8")
+
+    items = cp.load_captions()
+    assert all(isinstance(c["caption_id"], str) and c["caption_id"] for c in items)
+    mtime1 = path.stat().st_mtime_ns
+    cp.load_captions()                       # 치유할 게 없으면 재저장하지 않아야
+    assert path.stat().st_mtime_ns == mtime1
+
+
+def test_caption_id_not_reused_after_deleting_latest(tmp_path, monkeypatch):
+    """최신(최고) 캡션 삭제 후 새로 추가해도 이전 ID가 재발급되지 않는다 (UUID)."""
+    from tools import captions as cp
+    monkeypatch.setattr(cp, "CAPTIONS_PATH", tmp_path / "captions.json")
+    a = cp.add_caption("s", "b", "l", "하나", "P001")
+    cp.delete_caption(a["caption_id"], "P001")
+    b = cp.add_caption("s", "b", "l", "둘", "P001")
+    assert b["caption_id"] != a["caption_id"]
 
 
 def test_duplicate_caption_ids_repaired_on_load(tmp_path, monkeypatch):

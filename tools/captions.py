@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -27,28 +28,30 @@ def _save(items: list[dict]) -> None:
             os.unlink(tmp)
 
 
+def _new_caption_id() -> str:
+    """번호 증가 방식은 삭제 후 재사용될 수 있다(최고 번호 삭제 → 같은 번호 재발급
+    → 이전 참조가 새 캡션을 가리킴). UUID로 재사용 가능성을 원천 제거한다."""
+    return f"CAP-{uuid.uuid4().hex[:8]}"
+
+
 def _repair_duplicate_ids(items: list[dict]) -> list[dict]:
-    """구버전 len+1 ID 생성이 만든 중복 caption_id를 치유한다.
+    """구버전 len+1 ID 생성이 만든 중복/누락 caption_id를 치유한다.
 
     중복 ID가 있으면 ID 기반 수정/삭제가 엉뚱한(먼저 발견되는) 캡션을 대상으로
-    삼아 '본인 캡션인데 삭제 불가' 같은 오동작이 난다. 뒤에 온 중복에 새 번호를
-    부여하고 즉시 저장해 영구 복구한다."""
-    def num(c):
-        try:
-            return int(c["caption_id"].split("-")[1])
-        except (IndexError, ValueError):
-            return 0
-
+    삼는다. 뒤에 온 중복과 ID가 없는 레코드에 새 UUID ID를 부여한다.
+    저장 실패(읽기 전용 배포 등)해도 조회는 메모리 치유본으로 계속 동작한다."""
     seen, changed = set(), False
-    next_no = max((num(c) for c in items), default=0) + 1
     for c in items:
-        if c["caption_id"] in seen:
-            c["caption_id"] = f"CAP-{next_no:04d}"
-            next_no += 1
+        cid = c.get("caption_id")
+        if not isinstance(cid, str) or not cid or cid in seen:
+            c["caption_id"] = _new_caption_id()
             changed = True
         seen.add(c["caption_id"])
     if changed:
-        _save(items)
+        try:
+            _save(items)
+        except OSError:
+            pass   # 읽기 전용 환경: 영구 저장은 못 해도 조회는 치유본으로 동작
     return items
 
 
@@ -56,10 +59,12 @@ def load_captions() -> list[dict]:
     if not CAPTIONS_PATH.exists():
         return []
     try:
-        return _repair_duplicate_ids(
-            json.loads(CAPTIONS_PATH.read_text(encoding="utf-8")))
+        items = json.loads(CAPTIONS_PATH.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return []
+    if not isinstance(items, list):
+        return []
+    return _repair_duplicate_ids([c for c in items if isinstance(c, dict)])
 
 
 def list_for_block(block_key: str) -> list[dict]:
@@ -97,10 +102,8 @@ def add_caption(screen: str, block_key: str, block_label: str, text: str,
                 author_id: str, mentions: list[str] | None = None,
                 quote: str = "") -> dict:
     items = load_captions()
-    # len+1은 삭제 후 재사용되어 ID가 중복된다 — 기존 최대 번호+1로 유일성 보장
-    next_no = max((int(c["caption_id"].split("-")[1]) for c in items), default=0) + 1
     record = {
-        "caption_id": f"CAP-{next_no:04d}",
+        "caption_id": _new_caption_id(),
         "screen": screen,
         "block_key": block_key,
         "block_label": block_label,
