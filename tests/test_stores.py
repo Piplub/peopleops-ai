@@ -204,3 +204,82 @@ def test_chat_sessions_roundtrip(tmp_path, monkeypatch):
     assert loaded["display"][0]["author_id"] == "P001"
     assert cs.save_turn("CS-9999", user, assistant, history) is None
     json.dumps(cs.list_sessions(), ensure_ascii=False)
+
+
+# ── 손상 파일 내성 (감사 2026-08-29: captions만 방어되어 있던 계급을 전 store로 확장) ──
+
+def test_corrupt_followups_does_not_wipe_data(tmp_path, monkeypatch):
+    """손상 파일을 빈 목록으로 착각해 덮어쓰면 기존 팔로업이 통째로 사라진다."""
+    from tools import followup as fu
+    path = tmp_path / "followups.json"
+    monkeypatch.setattr(fu, "FOLLOWUPS_PATH", path)
+
+    for broken in ('{"not": "a list"}', '[{"followup_id": "FU-1"'):
+        path.write_text(broken, encoding="utf-8")
+        assert fu.load_followups() == []                      # 조회는 죽지 않는다
+        result = fu.add_note("FU-1", "기록", author="tester")
+        assert "error" in result                              # 쓰기는 거부한다
+        assert path.read_text(encoding="utf-8") == broken     # 원본 보존
+
+
+def test_corrupt_chat_sessions_is_not_overwritten(tmp_path, monkeypatch):
+    from tools import chat_sessions as cs
+    path = tmp_path / "chat_sessions.json"
+    monkeypatch.setattr(cs, "SESSIONS_PATH", path)
+    path.write_text('{"broken": true}', encoding="utf-8")
+
+    assert cs.load_sessions() == []
+    assert cs.save_turn("CS-x", {"text": "q"}, {"text": "a"}, []) is None
+    assert path.read_text(encoding="utf-8") == '{"broken": true}'
+
+
+def test_store_ids_are_uuid_based_not_sequential(tmp_path, monkeypatch):
+    """번호 증가(len+1) ID는 삭제 후 재사용되어 이전 참조가 새 레코드를 가리킨다."""
+    from tools import chat_sessions as cs
+    from tools import profiles as pf
+    monkeypatch.setattr(cs, "SESSIONS_PATH", tmp_path / "chat_sessions.json")
+    monkeypatch.setattr(pf, "PROFILES_PATH", tmp_path / "profiles.json")
+    monkeypatch.setattr(pf, "AVATAR_DIR", tmp_path / "avatars")
+
+    session_ids = {cs.create_session()["session_id"] for _ in range(3)}
+    assert len(session_ids) == 3                      # 순번이면 재사용 위험이 남는다
+    assert all(sid.startswith("CS-") and sid != "CS-0001" for sid in session_ids)
+
+    profile_ids = {pf.create_profile(f"P{i}")["profile_id"] for i in range(3)}
+    assert len(profile_ids) == 3
+    assert all(pid.startswith("P-") for pid in profile_ids)
+
+
+def test_corrupt_stores_refuse_all_writes(tmp_path, monkeypatch):
+    """손상 파일에서는 생성·수정 모두 거부해야 한다 (조회 fallback과 쓰기를 분리)."""
+    from tools import chat_sessions as cs
+    from tools import profiles as pf
+    monkeypatch.setattr(cs, "SESSIONS_PATH", tmp_path / "chat_sessions.json")
+    monkeypatch.setattr(pf, "PROFILES_PATH", tmp_path / "profiles.json")
+    monkeypatch.setattr(pf, "AVATAR_DIR", tmp_path / "avatars")
+
+    broken = '[{"session_id": "CS-1"}, "not-a-dict"]'
+    (tmp_path / "chat_sessions.json").write_text(broken, encoding="utf-8")
+    assert cs.create_session() is None                     # 새 세션이 기존 파일을 날리지 않는다
+    assert (tmp_path / "chat_sessions.json").read_text(encoding="utf-8") == broken
+
+    broken_p = '{"profiles": []}'
+    (tmp_path / "profiles.json").write_text(broken_p, encoding="utf-8")
+    assert pf.create_profile("새 사람") is None            # 기본 프로필로 덮어쓰지 않는다
+    assert pf.update_profile("P001", name="변경") is None
+    assert (tmp_path / "profiles.json").read_text(encoding="utf-8") == broken_p
+
+
+def test_agent_reply_deletable_only_by_mentioned_user(tmp_path, monkeypatch):
+    """삭제 권한은 store가 강제한다 — UI가 작성자를 가장해 우회할 수 없어야 한다."""
+    from tools import captions as cp
+    monkeypatch.setattr(cp, "CAPTIONS_PATH", tmp_path / "captions.json")
+
+    reply = cp.add_caption("s", "b", "L", "에이전트 답글", cp.AGENT_AUTHOR_ID,
+                           mentions=["P001"])
+    cid = reply["caption_id"]
+    assert "error" in cp.delete_caption(cid, "P002")       # 멘션되지 않은 사람은 불가
+    assert cp.delete_caption(cid, "P001") == {"deleted": cid}
+
+    mine = cp.add_caption("s", "b", "L", "내 캡션", "P001", mentions=["P002"])
+    assert "error" in cp.delete_caption(mine["caption_id"], "P002")   # 멘션돼도 남의 글은 불가

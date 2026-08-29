@@ -12,12 +12,13 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
 import yaml
+
+from tools.store_base import (CORRUPT_ERROR, atomic_write_json, load_for_write,
+                              new_id, read_json_list)
 
 from agent import config as llm_config
 from agent.validators import find_forbidden_claims
@@ -33,6 +34,8 @@ TEMPLATES_PATH = ROOT / "rules" / "action_templates.yaml"
 # 상태와 별개로 draft 배너(footer)와 generation_mode로 항상 표시된다.
 STATUSES = ["진행 전", "진행 중", "완료", "보류"]
 DEFAULT_STATUS = "진행 전"
+# 신규 생성을 막는(=아직 처리 중인) 상태. "완료"/"보류"는 새 팔로업을 열 수 있다.
+OPEN_STATUSES = ("진행 전", "진행 중")
 
 # 구버전 레코드(단계형 라이프사이클) 호환용 상태 매핑
 _LEGACY_STATUS_MAP = {"AI_DRAFT": "진행 전", "REVIEWED": "진행 중",
@@ -68,24 +71,18 @@ def _migrate(record: dict) -> dict:
 
 
 def load_followups() -> list[dict]:
-    if not FOLLOWUPS_PATH.exists():
-        return []
-    try:
-        return [_migrate(r) for r in json.loads(FOLLOWUPS_PATH.read_text(encoding="utf-8"))]
-    except (json.JSONDecodeError, OSError):
-        return []
+    items = read_json_list(FOLLOWUPS_PATH)
+    return [] if items is None else [_migrate(r) for r in items]
+
+
+def _load_for_write() -> list[dict] | None:
+    """변경용 로드 — 손상 시 None (덮어써서 기존 팔로업을 잃지 않도록 fail closed)."""
+    items = load_for_write(FOLLOWUPS_PATH)
+    return None if items is None else [_migrate(r) for r in items]
 
 
 def _save_followups(items: list[dict]) -> None:
-    FOLLOWUPS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=FOLLOWUPS_PATH.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(items, f, ensure_ascii=False, indent=2, default=str)
-        os.replace(tmp, FOLLOWUPS_PATH)   # 원자적 교체
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+    atomic_write_json(FOLLOWUPS_PATH, items, default=str)
 
 
 def _now() -> str:
@@ -162,9 +159,12 @@ def create_followup(signal_id: str) -> dict:
         return {"error": f"존재하지 않는 signal_id: {signal_id}",
                 "valid_options": [s.signal_id for s in bundle.signals]}
 
-    items = load_followups()
+    items = _load_for_write()
+    if items is None:
+        return {"error": CORRUPT_ERROR}
     existing = next((f for f in items
-                     if f["signal_id"] == signal_id and f["status"] != "CLOSED"), None)
+                     if f["signal_id"] == signal_id
+                     and f.get("status") in OPEN_STATUSES), None)
     if existing:
         return {**existing, "note": "이미 진행 중인 follow-up이 있어 기존 초안을 반환합니다."}
 
@@ -186,7 +186,7 @@ def create_followup(signal_id: str) -> dict:
 
     now = _now()
     record = {
-        "followup_id": f"FU-{len(items) + 1:04d}",
+        "followup_id": new_id("FU"),
         "title": f"{signal.target} {signal.name_ko} 확인",   # 이슈 내용이 곧 제목
         "signal_id": signal.signal_id,
         "signal_name_ko": signal.name_ko,
@@ -221,7 +221,9 @@ def update_followup(followup_id: str, draft_text: str | None = None,
                     next_review_date: str | None = None, title: str | None = None,
                     author: str = "hr_reviewer") -> dict:
     """편집/속성 변경. 상태는 STATUSES 내에서 자유 전환하며 변경 이력에 작성자를 남긴다."""
-    items = load_followups()
+    items = _load_for_write()
+    if items is None:
+        return {"error": CORRUPT_ERROR}
     record = next((f for f in items if f["followup_id"] == followup_id), None)
     if record is None:
         return {"error": f"존재하지 않는 followup_id: {followup_id}"}
@@ -250,7 +252,9 @@ def add_note(followup_id: str, text: str, author: str) -> dict:
     """팔로업 페이지에 기록(노트)을 추가한다 — 작성자·시각이 함께 남는다."""
     if not text.strip():
         return {"error": "기록 내용이 비어 있습니다."}
-    items = load_followups()
+    items = _load_for_write()
+    if items is None:
+        return {"error": CORRUPT_ERROR}
     record = next((f for f in items if f["followup_id"] == followup_id), None)
     if record is None:
         return {"error": f"존재하지 않는 followup_id: {followup_id}"}

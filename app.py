@@ -11,6 +11,8 @@ from datetime import date
 from pathlib import Path
 
 import plotly.graph_objects as go
+import unicodedata
+
 import streamlit as st
 import streamlit.components.v1 as components
 from plotly.subplots import make_subplots
@@ -404,6 +406,45 @@ def _mention_targets() -> list[dict]:
     return load_profiles() + [AGENT_PROFILE]
 
 
+def render_search_results(result: dict) -> None:
+    """policy/playbook 검색 결과 렌더 — 결과 없으면 note를 표시한다."""
+    if result.get("results"):
+        for r in result["results"]:
+            st.markdown(f"**{r['title']}**")
+            st.markdown(r["content"])
+    else:
+        st.caption(result.get("note", "관련 조항을 찾지 못했습니다."))
+
+
+def go_to(screen: str, **selection) -> None:
+    """화면 이동 — 선택 상태를 먼저 세팅한 뒤 이동 대상을 남기고 rerun한다.
+
+    세 줄이 흩어져 있으면 선택 상태만 세팅하고 이동을 빠뜨리는 실수가 난다.
+    """
+    for key, value in selection.items():
+        st.session_state[key] = value
+    st.session_state["nav_target"] = screen
+    st.rerun()
+
+
+def _sanitize_avatar(value: str, fallback: str) -> str:
+    """아바타는 st.chat_message에 그대로 전달되므로 이모지 1자만 허용한다.
+
+    임의 문자열을 넣으면 Calling Agent 화면이 StreamlitAPIException으로 깨진다.
+    """
+    def is_emoji(text: str) -> bool:
+        chars = [c for c in (text or "").strip() if c not in "\u200d\ufe0f"]
+        if not chars or len(chars) > 3:
+            return False
+        # 이모지 코드포인트 범위 (구두점·기호 문자는 st.chat_message가 거부한다)
+        return all(unicodedata.category(c) == "So" or ord(c) >= 0x1F000 for c in chars)
+
+    for candidate in ((value or "").strip(), (fallback or "").strip(), "🙂"):
+        if is_emoji(candidate):
+            return candidate
+    return "🙂"
+
+
 def _author_icon(profile_id: str) -> str:
     profile = get_profile(profile_id)
     return (profile or {}).get("avatar") or "🙂"
@@ -471,7 +512,18 @@ def _render_caption_item(c: dict, me: str):
     st.markdown(_chipify(c["text"]))
     if c.get("mentions"):
         st.caption("멘션: " + ", ".join("@" + display_name(m) for m in c["mentions"]))
-    if c["author_id"] == me:                     # 본인 작성분만 수정/삭제 가능
+    # 본인 작성분은 수정/삭제, Agent 답글은 그 답글을 받은 사람이 삭제할 수 있다
+    # (아무도 못 지우면 API 키 없이 남은 안내 캡션이 화면에 영구히 박힌다).
+    agent_reply_to_me = (c["author_id"] == AGENT_PROFILE["profile_id"]
+                         and me in c.get("mentions", []))
+    if agent_reply_to_me:
+        if st.button("🗑 삭제", key=f"cd_{cid}", width="stretch"):
+            result = delete_caption(cid, me)
+            if "error" in result:
+                st.toast(f"삭제 실패: {result['error']}")
+            else:
+                st.rerun()
+    elif c["author_id"] == me:                   # 본인 작성분만 수정/삭제 가능
         col_edit, col_del = st.columns(2)        # 좁은 레일에서 버튼이 잘리지 않도록 균등 2열
         if col_edit.button("✏️ 수정", key=f"ce_{cid}", width="stretch"):
             st.session_state[f"edit_cap_{cid}"] = True
@@ -492,8 +544,13 @@ def _handle_caption_save(screen: str, block_key: str, label: str, raw: str,
     if not text.strip():
         st.toast("캡션 내용을 입력해 주세요 ('>' 인용만으로는 저장되지 않습니다).")
         return False
-    mentions = parse_mentions(raw, _mention_targets())
-    add_caption(screen, block_key, label, text, me, mentions, quote)
+    # 인용문(quote)이 아니라 본문(text)에서만 멘션을 인식한다 —
+    # 남의 글을 인용하기만 해도 그 사람이 멘션되고 @Agent가 호출되는 것을 막는다.
+    mentions = parse_mentions(text, _mention_targets())
+    saved = add_caption(screen, block_key, label, text, me, mentions, quote)
+    if saved.get("error"):
+        st.error(saved["error"])   # 저장 실패 → ack 없음(입력 보존), Agent도 호출하지 않는다
+        return False
     if AGENT_PROFILE["profile_id"] in mentions:
         if is_llm_available():
             with st.spinner("🤖 Agent가 캡션을 확인하고 있습니다..."):
@@ -641,9 +698,7 @@ def _draft_box(parsed: dict, key_prefix: str):
             st.markdown(f"{i}. {q}")
         st.caption(record["footer"])
         if st.button("📝 팔로업 센터에서 검토하기", key=f"{key_prefix}_gofu"):
-            st.session_state["selected_followup_id"] = fid
-            st.session_state["nav_target"] = SCREEN_FOLLOWUP
-            st.rerun()
+            go_to(SCREEN_FOLLOWUP, selected_followup_id=fid)
 
 
 def _chat_signal_actions(bundle, parsed: dict, key_prefix: str):
@@ -667,13 +722,7 @@ def _chat_signal_actions(bundle, parsed: dict, key_prefix: str):
                 st.success(f"{result['followup_id']} 초안이 생성되었습니다 — "
                            f"'{SCREEN_FOLLOWUP}'에서 검토가 필요합니다.")
     with st.expander("📄 관련 정책 보기 (가상 사규)"):
-        policy = search_hr_policy(signal.name_ko)
-        if policy["results"]:
-            for r in policy["results"]:
-                st.markdown(f"**{r['title']}**")
-                st.markdown(r["content"])
-        else:
-            st.caption(policy.get("note", ""))
+        render_search_results(search_hr_policy(signal.name_ko))
 
 
 def render_assistant_entry(bundle, entry: dict, key_prefix: str):
@@ -721,8 +770,7 @@ def render_overview(bundle):
     head_l.markdown("#### 확인이 필요한 운영 신호")
     with head_r:
         if st.button("🤖 Agent에게 질문하기", width="stretch"):
-            st.session_state["nav_target"] = SCREEN_AGENT
-            st.rerun()
+            go_to(SCREEN_AGENT)
     st.caption("priority는 위험도가 아니라 **HR 검토 우선순위**입니다.")
 
     # 카드 전체가 클릭 대상: 안의 버튼을 투명 오버레이로 늘려 덮는다.
@@ -768,9 +816,7 @@ def render_overview(bundle):
             for reason in s.detection_reasons[:2]:
                 st.caption(f"· {reason}")
             if st.button("상세 분석", key=f"detail_{s.signal_id}"):
-                st.session_state["selected_signal_id"] = s.signal_id
-                st.session_state["nav_target"] = SCREEN_SIGNAL
-                st.rerun()
+                go_to(SCREEN_SIGNAL, selected_signal_id=s.signal_id)
 
     dq = bundle.clean.dq_report
     if dq.issues:
@@ -817,6 +863,10 @@ def render_calling_agent(bundle):
     sessions = list_sessions()
     if not sessions:
         record = create_session()
+        if record is None:            # 손상된 세션 파일 — 덮어쓰지 않고 안내만 한다
+            st.error("대화 기록 파일이 손상되어 새 대화를 시작할 수 없습니다. "
+                     "data/chat_sessions.json을 확인해 주세요.")
+            return
         st.session_state["current_session_id"] = record["session_id"]
         sessions = [record]
 
@@ -835,8 +885,11 @@ def render_calling_agent(bundle):
     with col_new:
         if st.button("＋ 새 대화", width="stretch"):
             record = create_session()
-            st.session_state["current_session_id"] = record["session_id"]
-            st.rerun()
+            if record is None:
+                st.error("대화 기록 파일이 손상되어 새 대화를 만들 수 없습니다.")
+            else:
+                st.session_state["current_session_id"] = record["session_id"]
+                st.rerun()
     st.session_state["current_session_id"] = chosen
     record = get_session(chosen)
 
@@ -869,8 +922,12 @@ def render_calling_agent(bundle):
         }
         # 오류 턴은 API 이력을 진행시키지 않는다 (다음 질문이 깨끗한 이력에서 시작)
         history = turn.history if turn.error is None else record["history"]
-        save_turn(chosen, user_entry, assistant_entry, history)
-        st.rerun()
+        if save_turn(chosen, user_entry, assistant_entry, history) is None:
+            # 응답을 받고도 저장이 안 되면 대화가 조용히 사라진다 — 화면에 남긴다
+            st.error("대화 저장에 실패했습니다 (기록 파일 확인 필요). "
+                     "아래 응답은 이 화면에서만 확인할 수 있습니다.")
+        else:
+            st.rerun()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -960,20 +1017,11 @@ def render_signal_analysis(bundle):
 
         caption_anchor(blocks[4][0])
         with st.expander("관련 규정 (가상 사규)"):
-            policy = search_hr_policy(signal.name_ko)
-            if policy["results"]:
-                for r in policy["results"]:
-                    st.markdown(f"**{r['title']}**")
-                    st.markdown(r["content"])
-            else:
-                st.caption(policy.get("note", ""))
+            render_search_results(search_hr_policy(signal.name_ko))
 
         caption_anchor(blocks[5][0])
         with st.expander("권장 확인 절차 (Investigation Playbook)"):
-            pb = search_investigation_playbook(signal.signal_type)
-            for r in pb["results"]:
-                st.markdown(f"**{r['title']}**")
-                st.markdown(r["content"])
+            render_search_results(search_investigation_playbook(signal.signal_type))
 
         st.divider()
         if st.button("📝 이 신호에 대한 Follow-up 초안 생성"):
@@ -1079,8 +1127,11 @@ def render_followup_center(bundle):
         with st.form(key=f"note_form_{fid}", clear_on_submit=True):
             note_text = st.text_area("기록 추가 (확인 결과, 협의 내용 등)", height=80)
             if st.form_submit_button("기록 추가") and note_text.strip():
-                add_note(fid, note_text, author=author_name)
-                st.rerun()
+                result = add_note(fid, note_text, author=author_name)
+                if result.get("error"):
+                    st.error(result["error"])   # 저장 실패를 조용히 삼키지 않는다
+                else:
+                    st.rerun()
 
         with st.expander("상태 변경 이력"):
             for h in record["history"]:
@@ -1145,6 +1196,7 @@ def _profile_dialog():
     avatar = st.text_input("아바타 이모지", value=profile.get("avatar") or "🙂")
     image = st.file_uploader("프로필 사진 (선택)", type=["png", "jpg", "jpeg"])
     if st.button("저장", key="profile_save"):
+        avatar = _sanitize_avatar(avatar, profile.get("avatar") or "🙂")
         suffix = "." + image.name.rsplit(".", 1)[-1].lower() if image else ".png"
         update_profile(target, name=name, avatar=avatar,
                        avatar_image_bytes=image.getvalue() if image else None,
@@ -1155,10 +1207,13 @@ def _profile_dialog():
     new_name = st.text_input("이름", key="profile_new_name")
     new_avatar = st.text_input("이모지", value="🙂", key="profile_new_avatar")
     if st.button("＋ 추가", key="profile_add") and new_name.strip():
+        new_avatar = _sanitize_avatar(new_avatar, "🙂")
         # widget-keyed 상태(profile_id)는 위젯 생성 후 수정하면 예외가 나므로
         # 직접 바꾸지 않는다 — 추가 후 사이드바에서 선택하면 된다.
-        create_profile(new_name, new_avatar)
-        st.rerun()
+        if create_profile(new_name, new_avatar) is None:
+            st.error("프로필 파일이 손상되어 추가할 수 없습니다.")
+        else:
+            st.rerun()
 
 
 def render_sidebar(bundle):
@@ -1187,16 +1242,19 @@ def render_sidebar(bundle):
             refresh_bundle()
             st.rerun()
 
+        # 프로필 선택도 URL에 고정 — 세션 재생성 시 첫 번째 프로필로 되돌아가지 않도록.
+        # 수신함보다 먼저 초기화해야 한다: 새로고침 직후 첫 실행에서 profile_id가
+        # 비어 있으면 수신함이 '첫 번째 프로필'의 것으로 잘못 렌더된다.
+        profiles = load_profiles()
+        ids = [p["profile_id"] for p in profiles]
+        if "profile_id" not in st.session_state:
+            saved = st.query_params.get("profile")
+            st.session_state["profile_id"] = saved if saved in ids else ids[0]
+
         st.divider()
         render_inbox()
 
         st.divider()
-        profiles = load_profiles()
-        ids = [p["profile_id"] for p in profiles]
-        # 프로필 선택도 URL에 고정 — 세션 재생성 시 첫 번째 프로필로 되돌아가지 않도록
-        if "profile_id" not in st.session_state:
-            saved = st.query_params.get("profile")
-            st.session_state["profile_id"] = saved if saved in ids else ids[0]
 
         def _persist_profile():
             st.query_params["profile"] = st.session_state["profile_id"]

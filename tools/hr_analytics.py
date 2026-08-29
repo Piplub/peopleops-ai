@@ -24,7 +24,13 @@ def scan_hr_signals() -> dict:
     """전체 운영 신호 스캔 결과 (검토 우선순위 순 정렬)."""
     bundle = get_bundle()
     grid = bundle.metrics.week_grid
-    recent_weeks = bundle.taxonomy["reference"]["recent_weeks"]
+    ref = bundle.taxonomy["reference"]
+    recent_weeks, baseline_weeks = ref["recent_weeks"], ref["baseline_weeks"]
+    if len(grid) < baseline_weeks + recent_weeks:
+        # 구간을 잘라서 정상인 척 답하지 않는다 — 틀린 기간을 반환하는 것보다 낫다.
+        return {"error": (f"관측 구간이 부족해 비교(이전 {baseline_weeks}주 vs 최근 "
+                          f"{recent_weeks}주)를 산출할 수 없습니다."),
+                "weeks_available": int(len(grid))}
     recent_start = grid.iloc[-recent_weeks]["week_start"]
     return {
         "reference_period": {

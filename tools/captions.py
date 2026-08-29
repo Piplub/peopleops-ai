@@ -5,33 +5,23 @@
 """
 from __future__ import annotations
 
-import json
-import os
-import tempfile
-import uuid
 from datetime import datetime
 from pathlib import Path
 
+from tools.store_base import (CORRUPT_ERROR, atomic_write_json, load_for_write,
+                              new_id, read_json_list)
+
 ROOT = Path(__file__).resolve().parents[1]
 CAPTIONS_PATH = ROOT / "data" / "captions.json"
+AGENT_AUTHOR_ID = "AGENT"      # tools.profiles.AGENT_PROFILE와 동일 (순환 import 회피)
 
 
 def _save(items: list[dict]) -> None:
-    CAPTIONS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=CAPTIONS_PATH.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(items, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, CAPTIONS_PATH)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+    atomic_write_json(CAPTIONS_PATH, items)
 
 
 def _new_caption_id() -> str:
-    """번호 증가 방식은 삭제 후 재사용될 수 있다(최고 번호 삭제 → 같은 번호 재발급
-    → 이전 참조가 새 캡션을 가리킴). UUID로 재사용 가능성을 원천 제거한다."""
-    return f"CAP-{uuid.uuid4().hex[:8]}"
+    return new_id("CAP")
 
 
 def _repair_duplicate_ids(items: list[dict]) -> list[dict]:
@@ -56,15 +46,10 @@ def _repair_duplicate_ids(items: list[dict]) -> list[dict]:
 
 
 def load_captions() -> list[dict]:
-    if not CAPTIONS_PATH.exists():
-        return []
-    try:
-        items = json.loads(CAPTIONS_PATH.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return []
-    if not isinstance(items, list):
-        return []
-    return _repair_duplicate_ids([c for c in items if isinstance(c, dict)])
+    items = read_json_list(CAPTIONS_PATH)
+    if items is None:
+        return []   # 손상 파일: 조회는 빈 목록, 쓰기 경로는 _guard_writable이 막는다
+    return _repair_duplicate_ids(items)
 
 
 def list_for_block(block_key: str) -> list[dict]:
@@ -101,7 +86,10 @@ def parse_mentions(raw: str, profiles: list[dict]) -> list[str]:
 def add_caption(screen: str, block_key: str, block_label: str, text: str,
                 author_id: str, mentions: list[str] | None = None,
                 quote: str = "") -> dict:
-    items = load_captions()
+    items = load_for_write(CAPTIONS_PATH)
+    if items is None:
+        return {"error": CORRUPT_ERROR}
+    items = _repair_duplicate_ids(items)
     record = {
         "caption_id": _new_caption_id(),
         "screen": screen,
@@ -123,7 +111,10 @@ def add_caption(screen: str, block_key: str, block_label: str, text: str,
 def update_caption(caption_id: str, author_id: str, text: str | None = None,
                    quote: str | None = None, mentions: list[str] | None = None) -> dict:
     """캡션 수정 — 작성자 본인만 가능하다 (store 계층에서 강제)."""
-    items = load_captions()
+    items = load_for_write(CAPTIONS_PATH)
+    if items is None:
+        return {"error": CORRUPT_ERROR}
+    items = _repair_duplicate_ids(items)
     c = next((x for x in items if x["caption_id"] == caption_id), None)
     if c is None:
         return {"error": f"존재하지 않는 캡션: {caption_id}"}
@@ -141,14 +132,23 @@ def update_caption(caption_id: str, author_id: str, text: str | None = None,
     return c
 
 
-def delete_caption(caption_id: str, author_id: str) -> dict:
-    """캡션 삭제 — 작성자 본인만 가능하다."""
-    items = load_captions()
+def delete_caption(caption_id: str, requester_id: str) -> dict:
+    """캡션 삭제 — 작성자 본인, 또는 자신에게 온 Agent 답글만 가능하다.
+
+    권한 판정은 store에서 한다. UI가 작성자를 가장해 우회할 수 있으면 계약이 아니다.
+    """
+    items = load_for_write(CAPTIONS_PATH)
+    if items is None:
+        return {"error": CORRUPT_ERROR}
+    items = _repair_duplicate_ids(items)
     c = next((x for x in items if x["caption_id"] == caption_id), None)
     if c is None:
         return {"error": f"존재하지 않는 캡션: {caption_id}"}
-    if c["author_id"] != author_id:
-        return {"error": "본인이 작성한 캡션만 삭제할 수 있습니다."}
+    is_own = c["author_id"] == requester_id
+    is_agent_reply_to_me = (c["author_id"] == AGENT_AUTHOR_ID
+                            and requester_id in c.get("mentions", []))
+    if not (is_own or is_agent_reply_to_me):
+        return {"error": "본인이 작성한 캡션 또는 자신에게 온 Agent 답글만 삭제할 수 있습니다."}
     _save([x for x in items if x["caption_id"] != caption_id])
     return {"deleted": caption_id}
 
@@ -165,7 +165,10 @@ def unread_count(profile_id: str) -> int:
 
 
 def mark_read(caption_id: str, profile_id: str) -> None:
-    items = load_captions()
+    items = load_for_write(CAPTIONS_PATH)
+    if items is None:
+        return
+    items = _repair_duplicate_ids(items)
     c = next((x for x in items if x["caption_id"] == caption_id), None)
     if c is not None and profile_id not in c.setdefault("read_by", []):
         c["read_by"].append(profile_id)

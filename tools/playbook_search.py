@@ -30,8 +30,14 @@ def search_investigation_playbook(signal_type: str) -> dict:
             out["results"] = [{"title": s.title, "content": s.body,
                                "source": out["source"], "score": None}]
             return out
-    # 2) 키워드 fallback (사용자가 자연어로 물어본 경우)
-    out["results"] = search_sections(PLAYBOOK_PATH, signal_type, top_k=1)
+    # 2) 키워드 fallback (사용자가 자연어로 물어본 경우).
+    #    등록된 signal_type 형식(대문자+언더스코어)인데 1)에서 못 찾았다면 오타이거나
+    #    미등록 타입이다 — 이때 키워드로 아무 절차서나 돌려주면 '다른 신호의 절차'를
+    #    맞는 답인 것처럼 제시하게 되므로, 명시적으로 not-found를 반환한다.
+    looks_like_type = key.replace("_", "").isalpha() and key == signal_type.strip().upper() \
+        and "_" in key
+    if not looks_like_type:
+        out["results"] = search_sections(PLAYBOOK_PATH, signal_type, top_k=1)
     if not out["results"]:
         out["note"] = NOT_FOUND_NOTE
         out["known_signal_types"] = known_signal_types()

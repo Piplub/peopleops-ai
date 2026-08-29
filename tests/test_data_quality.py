@@ -82,3 +82,32 @@ def test_balance_mismatch_is_warn_only(clean):
     assert len(warns) == 1
     assert warns[0].employee_id == LEAVE_BALANCE_MISMATCH_EMPLOYEE
     assert warns[0].severity == "WARN"
+
+
+# ── 손상 입력 내성 (감사 2026-08-29: DQ Gate 자신이 죽던 경로) ──
+
+import shutil
+
+import pytest
+
+
+@pytest.mark.parametrize("filename,column,bad_value,expected_check", [
+    ("leave.csv", "used_leave", "", "LEAVE_BALANCE_MISSING"),
+    ("attendance.csv", "date", "not-a-date", "ATT_INVALID_DATE"),
+])
+def test_gate_survives_malformed_input(tmp_path, filename, column, bad_value, expected_check):
+    """DQ Gate는 손상 입력의 방어선이다 — 자신이 예외로 죽으면 앱 전체가 기동 불가."""
+    import pandas as pd
+
+    from analytics.data_quality import run_data_quality_gate
+    from analytics.pipeline import DATA_DIR
+
+    for f in DATA_DIR.glob("*.csv"):
+        shutil.copy(f, tmp_path / f.name)           # 커밋 CSV 원본은 건드리지 않는다
+    target = tmp_path / filename
+    df = pd.read_csv(target, encoding="utf-8-sig", dtype=str)
+    df.loc[0, column] = bad_value
+    df.to_csv(target, index=False, encoding="utf-8-sig")
+
+    clean = run_data_quality_gate(tmp_path)          # 예외 없이 통과해야 한다
+    assert expected_check in {i.check for i in clean.dq_report.issues}

@@ -165,13 +165,14 @@ def detect_sustained_high_overtime(team_week: pd.DataFrame, last_week: int,
     out = []
     for team in sorted(team_week["team"].unique()):
         s = _team_series(team_week, team, "overtime_avg")
-        streak = 0
+        streak, total = 0, 0.0
         w = last_week
         while w in s and s[w] >= params["high_threshold_hours"]:
             streak += 1
+            total += s[w]
             w -= 1
         if streak >= params["min_consecutive_weeks"]:
-            avg = sum(s[last_week - i] for i in range(streak)) / streak
+            avg = total / streak
             out.append({
                 "team": team, "consecutive_weeks": streak, "streak_avg": avg,
                 "reasons": [
@@ -194,10 +195,13 @@ def detect_low_leave_usage(team_week: pd.DataFrame, last_week: int,
             continue
         base_rate = rows.loc[baseline, "leave_days_sum"].sum() / rows.loc[baseline, "person_days"].sum()
         recent_rate = rows.loc[recent, "leave_days_sum"].sum() / rows.loc[recent, "person_days"].sum()
-        if base_rate >= params["baseline_min_rate"] and recent_rate <= params["max_recent_ratio"] * base_rate:
+        # base_rate > 0을 조건에 포함한다 — taxonomy의 baseline_min_rate가 0으로
+        # 조정되면 아래 비율 계산이 0/0이 된다 (외부 설정에 안전성을 의존하지 않는다).
+        if (base_rate > 0 and base_rate >= params["baseline_min_rate"]
+                and recent_rate <= params["max_recent_ratio"] * base_rate):
             out.append({
                 "team": team, "baseline_rate": base_rate, "recent_rate": recent_rate,
-                "ratio": recent_rate / base_rate if base_rate > 0 else 0.0,
+                "ratio": recent_rate / base_rate,   # 위 조건이 base_rate > 0을 보장
                 "reasons": [
                     f"최근 {recent_weeks}주 연차 사용일 비율 {recent_rate * 100:.1f}% — "
                     f"이전 {baseline_weeks}주 {base_rate * 100:.1f}%의 "
@@ -241,13 +245,31 @@ def detect_org_wide_lateness_spike(company_day: pd.DataFrame, last_week: int,
 # Evidence Pack
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _team_evidence(metrics: MetricsBundle, team: str, detection: dict,
+def _rate_pct(rows, weeks: list[int]) -> float:
+    """연차 사용일 비율(%) — 분모(근무 가능일)가 0이면 0.0.
+
+    UI 차트가 이 값을 float으로 직접 쓰므로 None을 반환하면 안 된다.
+    """
+    person_days = float(rows.loc[weeks, "person_days"].sum())
+    if person_days <= 0:
+        return 0.0
+    return float(round(rows.loc[weeks, "leave_days_sum"].sum() / person_days * 100, 1))
+
+
+def _team_evidence(metrics: MetricsBundle, team: str,
                    baseline: list[int], recent: list[int]) -> list[EvidenceItem]:
     tw = metrics.team_week
     rows = tw[tw["team"] == team].set_index("week_index").sort_index()
     cw = metrics.company_week.set_index("week_index")
     base_p, recent_p = _period_label(baseline), _period_label(recent)
     full_p = f"W{baseline[0]}~W{recent[-1]}"
+
+    base_ot = float(rows.loc[baseline, "overtime_avg"].mean())
+    recent_ot = float(rows.loc[recent, "overtime_avg"].mean())
+    # baseline이 0인 팀(전 구간 초과근무 없음)에서 나눗셈이 inf가 되어 JSON에
+    # Infinity가 실려 나가는 것을 막는다. 값 없음은 None으로 명시한다.
+    increase_pct = (float(round((recent_ot / base_ot - 1) * 100, 1))
+                    if base_ot > 0 else None)
 
     ot_calc = "sum(overtime_hours) / active_headcount (주별)"
     lv_calc = "승인 연차일수 / (active_headcount × 5)"
@@ -260,15 +282,12 @@ def _team_evidence(metrics: MetricsBundle, team: str, detection: dict,
                      [float(round(v, 2)) for v in rows.loc[baseline + recent, "overtime_avg"]],
                      full_p, "attendance", ot_calc),
         EvidenceItem("baseline_avg", "이전 12주 평균 초과근무(h)",
-                     float(round(rows.loc[baseline, "overtime_avg"].mean(), 2)),
-                     base_p, "attendance", ot_calc),
+                     float(round(base_ot, 2)), base_p, "attendance", ot_calc),
         EvidenceItem("recent_avg", "최근 4주 평균 초과근무(h)",
-                     float(round(rows.loc[recent, "overtime_avg"].mean(), 2)),
-                     recent_p, "attendance", ot_calc),
-        EvidenceItem("increase_pct", "baseline 대비 증감(%)",
-                     float(round((rows.loc[recent, "overtime_avg"].mean()
-                                  / rows.loc[baseline, "overtime_avg"].mean() - 1) * 100, 1)),
-                     recent_p, "attendance", "recent_avg / baseline_avg - 1"),
+                     float(round(recent_ot, 2)), recent_p, "attendance", ot_calc),
+        EvidenceItem("increase_pct", "baseline 대비 증감(%)", increase_pct, recent_p, "attendance",
+                     "recent_avg / baseline_avg - 1"
+                     if increase_pct is not None else "baseline 평균이 0이어서 산출 불가"),
         EvidenceItem("company_recent_avg", "전사 최근 4주 평균 초과근무(h)",
                      float(round(cw.loc[recent, "overtime_avg"].mean(), 2)),
                      recent_p, "attendance", ot_calc + " — 전사 합산"),
@@ -282,13 +301,9 @@ def _team_evidence(metrics: MetricsBundle, team: str, detection: dict,
         EvidenceItem("headcount_delta", "재직 인원 변화", recent_hc_end - base_hc,
                      full_p, "employees(roster)", "headcount_recent_end - headcount_baseline"),
         EvidenceItem("leave_day_rate_baseline", "이전 12주 연차 사용일 비율(%)",
-                     float(round(rows.loc[baseline, "leave_days_sum"].sum()
-                                 / rows.loc[baseline, "person_days"].sum() * 100, 1)),
-                     base_p, "leave_records", lv_calc),
+                     _rate_pct(rows, baseline), base_p, "leave_records", lv_calc),
         EvidenceItem("leave_day_rate_recent", "최근 4주 연차 사용일 비율(%)",
-                     float(round(rows.loc[recent, "leave_days_sum"].sum()
-                                 / rows.loc[recent, "person_days"].sum() * 100, 1)),
-                     recent_p, "leave_records", lv_calc),
+                     _rate_pct(rows, recent), recent_p, "leave_records", lv_calc),
     ]
     return items
 
@@ -327,6 +342,10 @@ def scan_signals(metrics: MetricsBundle, taxonomy: dict, dq_report) -> list[Sign
     baseline_w, recent_w = ref["baseline_weeks"], ref["recent_weeks"]
     min_team = ref["min_team_size"]
     last_week = metrics.last_week_index
+    # 총 구간이 부족하면 evidence 조립(baseline+recent 인덱싱)이 KeyError로 죽는다.
+    # 부분 구간으로 '탐지된 척'하지 않고 신호 없음으로 안전 종료한다.
+    if len(metrics.week_grid) < baseline_w + recent_w:
+        return []
     baseline, recent = _window(last_week, recent_w, baseline_w)
 
     tw = metrics.team_week
@@ -338,46 +357,35 @@ def scan_signals(metrics: MetricsBundle, taxonomy: dict, dq_report) -> list[Sign
     signals: list[Signal] = []
     defs = taxonomy["signals"]
 
+    def _team_signal(sig_type: str, cfg: dict, det: dict) -> Signal:
+        """팀 단위 신호의 Signal 조립 — detector마다 인자는 다르지만 조립은 같다."""
+        team = det["team"]
+        return Signal(
+            signal_id=_signal_id(sig_type, team, last_week),
+            signal_type=sig_type, name_ko=cfg["name_ko"],
+            unit="team", target=team, metric=cfg["metric"],
+            detection_reasons=det["reasons"],
+            evidence=_team_evidence(metrics, team, baseline, recent),
+            dq_warnings=_dq_warnings_for_team(metrics, dq_report, team),
+        )
+
+    # 순서 고정: 이 순서가 related_signal_ids의 그룹 내 순서에 반영된다.
     if "SUSTAINED_OVERTIME_INCREASE" in defs:
         cfg = defs["SUSTAINED_OVERTIME_INCREASE"]
         for det in detect_sustained_overtime_increase(
                 tw_eligible, last_week, baseline_w, recent_w, cfg["detection"]):
-            team = det["team"]
-            signals.append(Signal(
-                signal_id=_signal_id("SUSTAINED_OVERTIME_INCREASE", team, last_week),
-                signal_type="SUSTAINED_OVERTIME_INCREASE", name_ko=cfg["name_ko"],
-                unit="team", target=team, metric=cfg["metric"],
-                detection_reasons=det["reasons"],
-                evidence=_team_evidence(metrics, team, det, baseline, recent),
-                dq_warnings=_dq_warnings_for_team(metrics, dq_report, team),
-            ))
+            signals.append(_team_signal("SUSTAINED_OVERTIME_INCREASE", cfg, det))
 
     if "SUSTAINED_HIGH_OVERTIME" in defs:
         cfg = defs["SUSTAINED_HIGH_OVERTIME"]
         for det in detect_sustained_high_overtime(tw_eligible, last_week, cfg["detection"]):
-            team = det["team"]
-            signals.append(Signal(
-                signal_id=_signal_id("SUSTAINED_HIGH_OVERTIME", team, last_week),
-                signal_type="SUSTAINED_HIGH_OVERTIME", name_ko=cfg["name_ko"],
-                unit="team", target=team, metric=cfg["metric"],
-                detection_reasons=det["reasons"],
-                evidence=_team_evidence(metrics, team, det, baseline, recent),
-                dq_warnings=_dq_warnings_for_team(metrics, dq_report, team),
-            ))
+            signals.append(_team_signal("SUSTAINED_HIGH_OVERTIME", cfg, det))
 
     if "LOW_LEAVE_USAGE" in defs:
         cfg = defs["LOW_LEAVE_USAGE"]
         for det in detect_low_leave_usage(tw_eligible, last_week, baseline_w, recent_w,
                                           cfg["detection"]):
-            team = det["team"]
-            signals.append(Signal(
-                signal_id=_signal_id("LOW_LEAVE_USAGE", team, last_week),
-                signal_type="LOW_LEAVE_USAGE", name_ko=cfg["name_ko"],
-                unit="team", target=team, metric=cfg["metric"],
-                detection_reasons=det["reasons"],
-                evidence=_team_evidence(metrics, team, det, baseline, recent),
-                dq_warnings=_dq_warnings_for_team(metrics, dq_report, team),
-            ))
+            signals.append(_team_signal("LOW_LEAVE_USAGE", cfg, det))
 
     if "ORG_WIDE_LATENESS_SPIKE" in defs:
         cfg = defs["ORG_WIDE_LATENESS_SPIKE"]

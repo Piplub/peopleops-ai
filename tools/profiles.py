@@ -5,11 +5,11 @@ README 한계에 명시된 데모용 장치다. 아바타는 이모지 또는 �
 """
 from __future__ import annotations
 
-import json
-import os
-import tempfile
 from datetime import datetime
 from pathlib import Path
+
+from tools.store_base import (atomic_write_json, load_for_write, new_id,
+                              read_json_list)
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES_PATH = ROOT / "data" / "profiles.json"
@@ -25,26 +25,30 @@ AGENT_PROFILE = {"profile_id": "AGENT", "name": "Agent", "avatar": "🤖", "avat
 
 
 def _save(items: list[dict]) -> None:
-    PROFILES_PATH.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=PROFILES_PATH.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(items, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, PROFILES_PATH)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+    atomic_write_json(PROFILES_PATH, items)
 
 
 def load_profiles() -> list[dict]:
+    """프로필 목록. 파일이 없으면 기본 프로필로 시드한다.
+
+    시드 저장은 읽기 전용 환경에서 실패할 수 있으나, 조회는 계속 동작해야 한다.
+    손상 파일도 기본값으로 폴백한다(프로필은 표시용이라 소실 위험이 없다).
+    """
     if not PROFILES_PATH.exists():
-        _save(list(DEFAULT_PROFILES))
+        try:
+            _save(list(DEFAULT_PROFILES))
+        except OSError:
+            pass
         return list(DEFAULT_PROFILES)
-    try:
-        items = json.loads(PROFILES_PATH.read_text(encoding="utf-8"))
-        return items if items else list(DEFAULT_PROFILES)
-    except (json.JSONDecodeError, OSError):
+    items = read_json_list(PROFILES_PATH)
+    return items if items else list(DEFAULT_PROFILES)
+
+
+def _load_for_write() -> list[dict] | None:
+    """변경용 로드 — 파일이 없으면 기본 프로필, 손상이면 None(쓰기 거부)."""
+    if not PROFILES_PATH.exists():
         return list(DEFAULT_PROFILES)
+    return load_for_write(PROFILES_PATH)
 
 
 def get_profile(profile_id: str) -> dict | None:
@@ -68,9 +72,12 @@ def avatar_of(profile_id: str):
     return p.get("avatar") or "🙂"
 
 
-def create_profile(name: str, avatar: str = "🙂") -> dict:
-    items = load_profiles()
-    new = {"profile_id": f"P{len(items) + 1:03d}", "name": name.strip() or "이름 없음",
+def create_profile(name: str, avatar: str = "🙂") -> dict | None:
+    """손상 파일이면 None — 기본 프로필로 덮어써 기존 프로필을 잃지 않는다."""
+    items = _load_for_write()
+    if items is None:
+        return None
+    new = {"profile_id": new_id("P"), "name": name.strip() or "이름 없음",
            "avatar": avatar or "🙂", "avatar_image": None}
     items.append(new)
     _save(items)
@@ -80,7 +87,9 @@ def create_profile(name: str, avatar: str = "🙂") -> dict:
 def update_profile(profile_id: str, name: str | None = None, avatar: str | None = None,
                    avatar_image_bytes: bytes | None = None,
                    avatar_image_suffix: str = ".png") -> dict | None:
-    items = load_profiles()
+    items = _load_for_write()
+    if items is None:
+        return None
     p = next((x for x in items if x["profile_id"] == profile_id), None)
     if p is None:
         return None

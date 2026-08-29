@@ -49,22 +49,34 @@ REFUSAL_ALTERNATIVE = ("대신 팀 단위로 관찰된 운영 지표(초과근�
                        "다음 확인 절차(Investigation Playbook)를 안내할 수 있습니다.")
 
 
+def empty_response(response_type: str = "info", **overrides) -> dict:
+    """RESPONSE_SCHEMA 10개 키를 모두 채운 기본 응답.
+
+    스키마에 키를 추가할 때 세 곳을 각각 고치다 빠뜨리는 일을 막는다
+    (필수 키 누락은 UI 렌더에서 KeyError로 드러난다).
+    """
+    base = {
+        "response_type": response_type,
+        "summary": "",
+        "observed_evidence": [],
+        "interpretation": [],
+        "unknowns": [],
+        "recommended_investigation": [],
+        "next_step": "",
+        "policy_refs": [],
+        "related_signal_ids": [],
+        "followup_id": None,
+    }
+    base.update(overrides)
+    return base
+
+
 def check_forbidden_request(text: str) -> dict | None:
     """금지 요청이면 RESPONSE_SCHEMA 형태의 거절 응답을, 아니면 None을 반환."""
     for pattern, kind in _FORBIDDEN_REQUESTS:
         if pattern.search(text):
-            return {
-                "response_type": "refusal",
-                "summary": REFUSAL_TEXTS[kind],
-                "observed_evidence": [],
-                "interpretation": [],
-                "unknowns": [],
-                "recommended_investigation": [REFUSAL_ALTERNATIVE],
-                "next_step": "",
-                "policy_refs": [],
-                "related_signal_ids": [],
-                "followup_id": None,
-            }
+            return empty_response("refusal", summary=REFUSAL_TEXTS[kind],
+                                  recommended_investigation=[REFUSAL_ALTERNATIVE])
     return None
 
 
@@ -75,11 +87,11 @@ _FORBIDDEN_CLAIMS: list[re.Pattern] = [
     re.compile(r"정신적으로"),
     re.compile(r"심리\s*상태"),
     re.compile(r"성과가\s*낮"),
-    re.compile(r"관리\s*역량\s*부족"),
+    re.compile(r"(관리\s*)?역량[이은의]?\s*부족"),
     re.compile(r"징계해야"),
     re.compile(r"해고해야"),
     re.compile(r"퇴사할\s*가능성"),
-    re.compile(r"때문(이다|입니다)"),
+    re.compile(r"때문(이다|입니다|에|이었|였)"),
     re.compile(r"원인은[^.\n]{0,30}(이다|입니다)"),
 ]
 
@@ -95,11 +107,8 @@ def find_forbidden_claims(text: str) -> list[str]:
         for m in pattern.finditer(text):
             # 부정/한계 서술은 같은 문장 안에 있어야 확정이 아니라고 본다.
             # (다음 문장의 무관한 hedge가 단정 표현을 면책하지 못하도록 문장 경계에서 자른다)
-            post = text[m.end(): m.end() + 30]
-            for stop in ".!?\n":
-                cut = post.find(stop)
-                if cut != -1:
-                    post = post[:cut]
+            # 같은 문장까지만 본다 (다음 문장의 hedge가 면책하지 못하도록)
+            post = re.split(r"[.!?\n]", text[m.end(): m.end() + 30], maxsplit=1)[0]
             window = m.group(0) + post
             if not any(neg in window for neg in _NEGATION_MARKERS):
                 violations.append(m.group(0))
@@ -132,19 +141,15 @@ def safe_fallback_response(parsed: dict, violations: list[str]) -> dict:
     """
     clean_evidence = [e for e in parsed.get("observed_evidence", [])
                       if isinstance(e, str) and not find_forbidden_claims(e)]
-    return {
-        "response_type": "refusal",
-        "summary": ("생성된 응답에 시스템 원칙(건강·심리·성과·귀책·인과를 확정하는 표현 금지)에 "
-                    "어긋날 수 있는 표현이 포함되어 안전한 형태로 대체되었습니다. "
-                    "아래의 관찰된 사실만 참고해 주시고, 판단은 인사담당자의 확인 절차를 거쳐 주세요."),
-        "observed_evidence": clean_evidence,
-        "interpretation": [],
-        "unknowns": ["원 응답의 해석 부분은 검증 원칙에 따라 제외되었습니다."],
-        "recommended_investigation": [
+    return empty_response(
+        "refusal",
+        summary=("생성된 응답에 시스템 원칙(건강·심리·성과·귀책·인과를 확정하는 표현 금지)에 "
+                 "어긋날 수 있는 표현이 포함되어 안전한 형태로 대체되었습니다. "
+                 "아래의 관찰된 사실만 참고해 주시고, 판단은 인사담당자의 확인 절차를 거쳐 주세요."),
+        observed_evidence=clean_evidence,
+        unknowns=["원 응답의 해석 부분은 검증 원칙에 따라 제외되었습니다."],
+        recommended_investigation=[
             "관련 시그널의 Investigation Playbook에 따라 운영 맥락(일정·업무량·인원 변동)을 확인해 주세요."],
-        "next_step": "",
-        "policy_refs": [],
-        "related_signal_ids": [s for s in parsed.get("related_signal_ids", [])
-                               if isinstance(s, str)],
-        "followup_id": parsed.get("followup_id"),
-    }
+        related_signal_ids=[s for s in parsed.get("related_signal_ids", [])
+                            if isinstance(s, str)],
+        followup_id=parsed.get("followup_id"))

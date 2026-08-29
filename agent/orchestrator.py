@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 
 from agent.config import MAX_TOKENS, effort_level, is_llm_available, model_name  # noqa: F401
 from agent.prompts import RESPONSE_SCHEMA, SYSTEM_PROMPT
-from agent.validators import check_forbidden_request, safe_fallback_response, validate_response
+from agent.validators import (check_forbidden_request, empty_response,
+                              safe_fallback_response, validate_response)
 from analytics.calculate_metrics import TEAM_METRICS
 from analytics.compare_cohort import ALLOWED_COHORTS
 from analytics.pipeline import get_bundle
@@ -120,10 +121,7 @@ class AgentTurn:
 
 
 def _info_response(summary: str, response_type: str = "info") -> dict:
-    return {"response_type": response_type, "summary": summary,
-            "observed_evidence": [], "interpretation": [], "unknowns": [],
-            "recommended_investigation": [], "next_step": "",
-            "policy_refs": [], "related_signal_ids": [], "followup_id": None}
+    return empty_response(response_type, summary=summary)
 
 
 def _final_text(response) -> str:
