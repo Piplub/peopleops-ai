@@ -27,11 +27,37 @@ def _save(items: list[dict]) -> None:
             os.unlink(tmp)
 
 
+def _repair_duplicate_ids(items: list[dict]) -> list[dict]:
+    """구버전 len+1 ID 생성이 만든 중복 caption_id를 치유한다.
+
+    중복 ID가 있으면 ID 기반 수정/삭제가 엉뚱한(먼저 발견되는) 캡션을 대상으로
+    삼아 '본인 캡션인데 삭제 불가' 같은 오동작이 난다. 뒤에 온 중복에 새 번호를
+    부여하고 즉시 저장해 영구 복구한다."""
+    def num(c):
+        try:
+            return int(c["caption_id"].split("-")[1])
+        except (IndexError, ValueError):
+            return 0
+
+    seen, changed = set(), False
+    next_no = max((num(c) for c in items), default=0) + 1
+    for c in items:
+        if c["caption_id"] in seen:
+            c["caption_id"] = f"CAP-{next_no:04d}"
+            next_no += 1
+            changed = True
+        seen.add(c["caption_id"])
+    if changed:
+        _save(items)
+    return items
+
+
 def load_captions() -> list[dict]:
     if not CAPTIONS_PATH.exists():
         return []
     try:
-        return json.loads(CAPTIONS_PATH.read_text(encoding="utf-8"))
+        return _repair_duplicate_ids(
+            json.loads(CAPTIONS_PATH.read_text(encoding="utf-8")))
     except (json.JSONDecodeError, OSError):
         return []
 

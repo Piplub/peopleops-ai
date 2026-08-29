@@ -72,6 +72,33 @@ def test_caption_ids_unique_after_delete(tmp_path, monkeypatch):
     assert c["caption_id"] not in (a["caption_id"], b["caption_id"])
 
 
+def test_duplicate_caption_ids_repaired_on_load(tmp_path, monkeypatch):
+    """구코드(len+1)가 만든 중복 ID는 로드 시 자동 치유되어, 본인 캡션의
+    수정/삭제가 엉뚱한 캡션을 대상으로 삼지 않아야 한다 (실사용 발생 버그)."""
+    import json as _json
+    from tools import captions as cp
+    path = tmp_path / "captions.json"
+    monkeypatch.setattr(cp, "CAPTIONS_PATH", path)
+    path.write_text(_json.dumps([
+        {"caption_id": "CAP-0003", "screen": "s", "block_key": "a", "block_label": "l",
+         "quote": "", "text": "팀장 캡션", "author_id": "P002", "mentions": [],
+         "read_by": [], "edited_at": None, "created_at": "2026-08-28T17:20:55"},
+        {"caption_id": "CAP-0003", "screen": "s", "block_key": "b", "block_label": "l",
+         "quote": "", "text": "담당자 캡션", "author_id": "P001", "mentions": [],
+         "read_by": [], "edited_at": None, "created_at": "2026-08-29T01:39:00"},
+    ], ensure_ascii=False), encoding="utf-8")
+
+    items = cp.load_captions()
+    ids = [c["caption_id"] for c in items]
+    assert len(ids) == len(set(ids)), ids                 # 치유됨 + 파일에도 저장됨
+    assert _json.loads(path.read_text())[1]["caption_id"] != "CAP-0003"
+
+    mine = next(c for c in items if c["author_id"] == "P001")
+    assert cp.delete_caption(mine["caption_id"], "P001") == {"deleted": mine["caption_id"]}
+    remaining = cp.load_captions()
+    assert len(remaining) == 1 and remaining[0]["author_id"] == "P002"  # 남의 캡션은 무사
+
+
 def test_mention_inbox_flow(tmp_path, monkeypatch):
     from tools import captions as cp
     monkeypatch.setattr(cp, "CAPTIONS_PATH", tmp_path / "captions.json")
