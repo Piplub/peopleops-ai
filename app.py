@@ -1412,20 +1412,33 @@ def _profile_dialog():
                           index=ids.index(current) if current in ids else 0,
                           format_func=display_name)
     profile = get_profile(target)
-    name = st.text_input("이름", value=profile["name"])
-    avatar = st.text_input("아바타 이모지", value=profile.get("avatar") or "🙂")
+    st.markdown(
+        f'<div class="po-profile-preview"><span class="po-profile-avatar">'
+        f'{profile.get("avatar") or "🙂"}</span>'
+        f'<span class="po-field-value">{html.escape(profile["name"])}</span></div>',
+        unsafe_allow_html=True)
+
+    name = st.text_input("표시 이름", value=profile["name"], key="profile_edit_name")
+    avatar = st.text_input("아바타 이모지", value=profile.get("avatar") or "🙂",
+                           key="profile_edit_avatar",
+                           help="이모지 1자만 사용됩니다. 다른 문자는 기존 값으로 유지됩니다.")
     image = st.file_uploader("프로필 사진 (선택)", type=["png", "jpg", "jpeg"])
     if st.button("저장", key="profile_save"):
         avatar = _sanitize_avatar(avatar, profile.get("avatar") or "🙂")
         suffix = "." + image.name.rsplit(".", 1)[-1].lower() if image else ".png"
-        update_profile(target, name=name, avatar=avatar,
-                       avatar_image_bytes=image.getvalue() if image else None,
-                       avatar_image_suffix=suffix)
-        st.rerun()
+        result = update_profile(target, name=name, avatar=avatar,
+                                avatar_image_bytes=image.getvalue() if image else None,
+                                avatar_image_suffix=suffix)
+        if result is None:      # store 반환값을 무시하면 실패가 성공처럼 보인다
+            st.error("프로필 파일이 손상되어 저장할 수 없습니다.")
+        else:
+            st.toast("프로필이 저장되었습니다.")
+            st.rerun()
+
     st.divider()
     section("새 프로필 추가")
-    new_name = st.text_input("이름", key="profile_new_name")
-    new_avatar = st.text_input("이모지", value="🙂", key="profile_new_avatar")
+    new_name = st.text_input("표시 이름", key="profile_new_name")
+    new_avatar = st.text_input("아바타 이모지", value="🙂", key="profile_new_avatar")
     if st.button("＋ 추가", key="profile_add") and new_name.strip():
         new_avatar = _sanitize_avatar(new_avatar, "🙂")
         # widget-keyed 상태(profile_id)는 위젯 생성 후 수정하면 예외가 나므로

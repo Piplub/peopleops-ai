@@ -470,3 +470,50 @@ section[data-testid="stSidebar"] button[kind="secondary"]:hover {
   content: ""; width: 6px; height: 6px; border-radius: 50%;
   background: var(--accent-500); flex: none;
 }
+
+/* ── 반응형 ──────────────────────────────────────────────────────────
+   Streamlit 컬럼은 좁아져도 열 수를 유지해 내용이 잘린다(태블릿에서 KPI 값이
+   "9…"로 truncate됐다). 최소 폭을 주고 줄바꿈을 허용해 열 수가 스스로 줄게 한다. */
+[data-testid="stHorizontalBlock"] { flex-wrap: wrap; }
+[data-testid="stColumn"] { min-width: 200px; }
+/* 사이드바는 폭이 고정이고 아이콘 버튼 같은 좁은 열이 있다 —
+   최소 폭을 강제하면 톱니 버튼이 아래로 밀린다. */
+section[data-testid="stSidebar"] [data-testid="stColumn"] { min-width: 0; }
+
+/* 지표 값·라벨은 잘리지 않는다 — 숫자가 잘리면 대시보드의 존재 이유가 없다 */
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] div,
+[data-testid="stMetricLabel"], [data-testid="stMetricLabel"] p,
+[data-testid="stMetricDelta"] {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+[data-testid="stMetricLabel"] p { line-height: 1.35 !important; }
+
+/* 버튼 라벨이 한 글자만 넘어가 어색하게 끊기는 것을 막는다 */
+.stButton button p { word-break: keep-all; }
+
+@media (max-width: 640px) {
+  /* 모바일은 상단 여백이 한 화면을 잡아먹는다 */
+  .stMainBlockContainer, [data-testid="stMainBlockContainer"] {
+    padding-top: var(--s-4) !important;
+    padding-left: var(--s-4) !important;
+    padding-right: var(--s-4) !important;
+  }
+  .po-card { padding: var(--s-4); }
+  [data-testid="stColumn"] { min-width: 100%; }
+}
+
+/* ── 프로필 다이얼로그 ── */
+.po-profile-preview {
+  display: flex; align-items: center; gap: var(--s-3);
+  padding: var(--s-3) var(--s-4); margin-bottom: var(--s-4);
+  border-radius: var(--r-md); background: var(--bg-secondary);
+  box-shadow: inset 0 0 0 1px var(--border-secondary);
+}
+.po-profile-avatar {
+  width: 36px; height: 36px; border-radius: var(--r-full);
+  display: grid; place-items: center; font-size: 18px; flex: none;
+  background: var(--bg-primary);
+  box-shadow: inset 0 0 0 1px var(--border-secondary);
+}
