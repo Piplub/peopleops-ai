@@ -104,7 +104,7 @@ LLM의 최종 응답은 **Structured Output**(JSON schema)으로 강제되어
 | A | 한 팀의 초과근무 지속 증가 + 연차 사용일 비율 감소 + 재직 인원 14→13 | HIGH (복합 근거, 인과 단정 없음) |
 | B | 다른 팀의 1주 spike 후 정상화 | HIGH로 분류하지 않음 |
 | C | 특정 일자 전사 지각 급증 (27명, 9개 팀) | 조직 단위 신호, 개인 flag 금지 |
-| D | 퇴근 누락·중복 기록·비정상 근무시간·연차-출근 충돌 등 10건 | DQ Gate에서 차단, HR 신호로 오탐 금지 |
+| D | 퇴근 누락·중복 기록·비정상 근무시간·연차-출근 충돌 등 11건 | DQ Gate에서 차단, HR 신호로 오탐 금지 |
 | E | 아무 특이사항 없는 다수의 정상 팀 | 신호 없음 (억지 탐지 금지) |
 
 > **분석 엔진은 planted 팀/직원 정보를 알지 못합니다.** planted 상수는 generator와
@@ -180,7 +180,7 @@ pip install -r requirements.txt
 python generate_data.py            # synthetic data 생성 (커밋본과 동일)
 python generate_data.py --check    # 재현성 검증
 
-pytest                             # 86 tests (LLM 통합 3건은 API 키 없으면 skip)
+scripts/test.sh                    # 95 tests (LLM 통합 3건은 API 키 없으면 skip)
 
 streamlit run app.py               # API 키 없이: chat 제외 전 기능 동작
 ```
@@ -215,9 +215,10 @@ URL만으로 전체 기능을 체험할 수 있습니다 (키는 서버 측 Secr
 
 | 파일 | 검증 내용 |
 |---|---|
-| `test_data_quality.py` | planted 오류 10건 정확 탐지, 시간/존재 집계 분리, 재현성(drift) |
+| `test_data_quality.py` | planted 오류 11건 정확 탐지, 시간/존재 집계 분리, 손상 입력 내성, 재현성(drift) |
 | `test_signals.py` | 시나리오 A–F, roster headcount 원칙, generic transfer, threshold boundary, 과적합 grep |
 | `test_agent_behavior.py` | 가드레일(pre/post) 양방향, strict tool 정의, JSON 직렬화, LLM 통합(키 필요) |
+| `test_stores.py` | 파일 store 4종의 원자적 쓰기·손상 파일 fail-closed·UUID id·권한(작성자 본인) 강제 |
 
 ## 10. 한계
 
