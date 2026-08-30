@@ -3,6 +3,10 @@
 # (THIRD_PARTY_NOTICES.md 참조). 여기서 정의한 값이 CSS 토큰(assets/theme.css)과
 # 짝을 이루므로 한쪽만 바꾸지 말 것.
 
+[client]
+# 포트폴리오 데모에서 Deploy 버튼·개발 메뉴가 첫인상을 "미배포 localhost"로 만든다
+toolbarMode = "minimal"
+
 [server]
 enableStaticServing = true      # static/ → app/static/ 로 서빙 (폰트 셀프 호스팅)
 
@@ -108,6 +112,25 @@ codeTextColor = "#D4D4D4"
 borderColor = "rgba(255, 255, 255, 0.10)"
 dataframeBorderColor = "rgba(255, 255, 255, 0.10)"
 dataframeHeaderBackgroundColor = "#171717"
+
+redColor = "#F87171"
+redBackgroundColor = "#2A1113"
+redTextColor = "#FCA5A5"
+orangeColor = "#FB923C"
+orangeBackgroundColor = "#2A1608"
+orangeTextColor = "#FDBA74"
+greenColor = "#4ADE80"
+greenBackgroundColor = "#0F2417"
+greenTextColor = "#86EFAC"
+blueColor = "#60A5FA"
+blueBackgroundColor = "#0F1D2E"
+blueTextColor = "#93C5FD"
+violetColor = "#A78BFA"
+violetBackgroundColor = "#1E1633"
+violetTextColor = "#C4B5FD"
+grayColor = "#A3A3A3"
+grayBackgroundColor = "#1C1C1C"
+grayTextColor = "#D4D4D4"
 
 [theme.dark.sidebar]
 backgroundColor = "#171717"

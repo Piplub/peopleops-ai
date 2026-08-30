@@ -748,6 +748,7 @@ def team_trend_chart(bundle, team: str, metric: str, metric_label: str,
     y_company = cw[metric] * (100 if percent else 1)
     recent_start, data_end = _window_bounds(bundle)
     c_series, c_bar, c_company = _series_colors()
+    muted_text = "#A3A3A3" if _is_dark() else C_TEXT_QUATERNARY
 
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.75, 0.25],
                         vertical_spacing=0.08)
@@ -755,10 +756,12 @@ def team_trend_chart(bundle, team: str, metric: str, metric_label: str,
                              line=dict(color=c_series, width=2.2)), row=1, col=1)
     fig.add_trace(go.Scatter(x=x, y=y_company, name="전사 평균", mode="lines",
                              line=dict(color=c_company, width=1.4)), row=1, col=1)
+    # 주석을 선 위·음영 안에 두면 겹쳐서 읽히지 않는다 — 왼쪽 바깥, 선 위쪽으로 뺀다
     fig.add_hline(y=baseline_value * (100 if percent else 1), line_dash="dash",
-                  line_color=C_MUTED, line_width=1,
-                  annotation_text="이전 12주 평균", annotation_font_color=C_MUTED,
-                  row=1, col=1)
+                  line_color=c_company, line_width=1,
+                  annotation_text="이전 12주 평균", annotation_font_color=muted_text,
+                  annotation_position="top left", annotation_font_size=10,
+                  annotation_yshift=4, row=1, col=1)
     fig.add_vrect(x0=recent_start, x1=data_end, fillcolor="#52514e", opacity=0.07,
                   line_width=0, annotation_text="최근 4주",
                   annotation_position="top left", annotation_font_color=C_MUTED)
@@ -836,8 +839,12 @@ def _draft_box(parsed: dict, key_prefix: str):
     mode = {"llm_assisted": "LLM-assisted",
             "template_fallback": "Template fallback"}.get(record["generation_mode"],
                                                           record["generation_mode"])
-    body_html = "".join(f"<p>{html.escape(line)}</p>"
-                        for line in record["body"].split("\n") if line.strip())
+    # 메일 초안의 하드 개행을 문단 분리로 취급하면 한 문장이 세 문단으로 쪼개진다 —
+    # 빈 줄만 문단 경계로 보고, 문단 안의 개행은 <br>로 유지한다.
+    paragraphs = [blk.strip() for blk in record["body"].split("\n\n") if blk.strip()]
+    body_html = "".join(
+        "<p>" + "<br>".join(html.escape(line) for line in blk.splitlines()) + "</p>"
+        for blk in paragraphs)
     questions_html = "".join(f"<li>{html.escape(q)}</li>" for q in record["questions"])
     st.markdown(
         f'<div class="po-draft">'
@@ -971,13 +978,17 @@ def render_overview(bundle):
 
     dq = bundle.clean.dq_report
     if dq.issues:
-        with st.container(border=True):
-            st.markdown(f"{priority_chip('DATA_QUALITY')} — **데이터 품질 이슈 {len(dq.issues)}건**",
-                        unsafe_allow_html=True)
-            st.caption("오류 가능성이 있는 기록은 신호 계산에서 제외되었습니다. "
-                       "데이터 오류는 HR 리스크로 해석하지 않습니다.")
-            with st.expander("이슈 목록"):
-                st.dataframe([i.to_dict() for i in dq.issues], width="stretch")
+        st.markdown(
+            f'<div class="po-card po-card--muted">'
+            f'  <div class="po-card-head">{priority_chip("DATA_QUALITY")}</div>'
+            f'  <p class="po-card-title">데이터 품질 이슈</p>'
+            f'  <p class="po-card-sub">오류 가능성이 있는 기록은 신호 계산에서 제외되었습니다. '
+            f'데이터 오류는 HR 리스크로 해석하지 않습니다.</p>'
+            f'  <div class="po-card-metrics"><span class="po-metric-value">{len(dq.issues)}건</span>'
+            f'  <span class="po-metric-label">집계에서 제외된 기록</span></div>'
+            f'</div>', unsafe_allow_html=True)
+        with st.expander("이슈 목록"):
+            st.dataframe([i.to_dict() for i in dq.issues], width="stretch")
 
     if bundle.teams_with_no_signal:
         st.caption("이상 신호가 없는 팀: " + ", ".join(bundle.teams_with_no_signal))

@@ -69,8 +69,8 @@
   :root:not([data-theme="light"]) {
     --text-primary:    var(--n-50);
     --text-secondary:  var(--n-300);
-    --text-tertiary:   var(--n-400);
-    --text-quaternary: var(--n-500);
+    --text-tertiary:   #D4D4D4;   /* 다크에서 n-400은 본문 대비가 부족하다 */
+    --text-quaternary: var(--n-400);   /* n-500(#737373)은 3.8:1로 AA 미달 */
 
     --bg-primary:    #171717;   /* 카드는 배경보다 한 단계 밝게 */
     --bg-secondary:  #0F0F0F;
@@ -94,8 +94,8 @@
 :root[data-theme="dark"] {
   --text-primary:    var(--n-50);
   --text-secondary:  var(--n-300);
-  --text-tertiary:   var(--n-400);
-  --text-quaternary: var(--n-500);
+  --text-tertiary:   #D4D4D4;
+  --text-quaternary: var(--n-400);
 
   --bg-primary:    #171717;
   --bg-secondary:  #0F0F0F;
@@ -193,7 +193,7 @@ div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"]
 }
 .po-card-sub { font-size: 0.875rem; color: var(--text-tertiary); margin: 0; }
 .po-metric-value {
-  font-size: 1.75rem; font-weight: 700; color: var(--text-primary);
+  font-size: 1.875rem; font-weight: 700; color: var(--text-primary);
   line-height: 1.2; letter-spacing: -0.01em;
 }
 .po-metric-label { font-size: 0.75rem; color: var(--text-quaternary); }
@@ -304,7 +304,11 @@ div[data-testid="stColumn"] div[data-testid="stElementContainer"]:has(> [data-te
   height: 100%;
   display: flex; flex-direction: column; gap: 2px;
 }
-[data-testid="stMetricLabel"] p { color: var(--text-quaternary) !important; font-size: 0.8125rem !important; }
+[data-testid="stMetricLabel"] p {
+  color: var(--text-quaternary) !important;
+  font-size: 0.75rem !important;      /* 다른 소형 라벨과 같은 단계 */
+  font-weight: 500 !important;
+}
 .stTabs [data-baseweb="tab"] { font-weight: 600; }
 [data-testid="stExpander"] details { border-radius: var(--r-md); }
 
@@ -382,8 +386,9 @@ section[data-testid="stSidebar"] button[kind="secondary"]:hover {
 /* 섹션 제목 — 화면 안의 블록 구분자. h4 대신 이 클래스로 통일 */
 .po-section {
   font-size: 0.9375rem; font-weight: 600; color: var(--text-primary);
-  margin: var(--s-6) 0 var(--s-2);
+  margin: var(--s-10) 0 var(--s-3);   /* 섹션 앞은 항목 간격의 5배 — 경계가 보이게 */
 }
+.po-section:first-child { margin-top: var(--s-4); }
 
 /* ── 기록(노트) 카드 ── */
 .po-note {
@@ -490,8 +495,12 @@ section[data-testid="stSidebar"] [data-testid="stColumn"] { min-width: 0; }
 }
 [data-testid="stMetricLabel"] p { line-height: 1.35 !important; }
 
-/* 버튼 라벨이 한 글자만 넘어가 어색하게 끊기는 것을 막는다 */
-.stButton button p { word-break: keep-all; }
+/* 한글은 단어 중간에서 끊지 않는다 — 본문·버튼 모두 같은 규칙을 쓴다 */
+.stButton button p, .stMarkdown p, .stMarkdown li,
+.po-answer p, .po-answer li, .po-card-sub, .po-note-text, .po-empty-desc {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
 
 @media (max-width: 640px) {
   /* 모바일은 상단 여백이 한 화면을 잡아먹는다 */
@@ -517,3 +526,12 @@ section[data-testid="stSidebar"] [data-testid="stColumn"] { min-width: 0; }
   background: var(--bg-primary);
   box-shadow: inset 0 0 0 1px var(--border-secondary);
 }
+
+/* DQ 카드는 신호가 아니라 데이터 상태 — 액센트 광원 없이 중립 톤으로 */
+.po-card--muted { background: var(--bg-primary); }
+.po-card--muted .po-metric-value { color: var(--text-secondary); }
+
+/* ── 읽기 전용 필드를 입력 컨트롤과 같은 높이로 정렬 ──────────────────
+   같은 행에 셀렉트(높이 큼)와 평문(높이 작음)이 섞이면 상단 정렬 탓에 어긋나 보인다. */
+.po-field { min-height: 62px; justify-content: flex-start; }
+.po-field .po-field-value { display: flex; align-items: center; min-height: 38px; }
