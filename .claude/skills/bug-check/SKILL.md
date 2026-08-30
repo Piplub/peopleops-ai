@@ -104,6 +104,19 @@ description: 이 프로젝트에서 새 기능 구현·버그 수정·검증 계
 - `st.html()`은 이 Streamlit 버전에서 `<style>`을 DOM에 남기지 않는다 —
   스타일 주입은 `st.markdown(..., unsafe_allow_html=True)`.
 
+## 테마·전역 UI 설정 (2026-08-30 추가)
+
+- **기능을 숨기는 설정은 무엇까지 숨기는지 확인 후 적용한다.** `toolbarMode="minimal"`은
+  Deploy 버튼과 함께 **테마 전환 메뉴까지** 없앤다 — 필요한 것만 지우려면 `viewer`.
+- **테마는 서버에서 판정하지 말 것.** 앱 메뉴의 테마 전환은 **rerun을 일으키지 않아**
+  `st.context.theme`이 갱신되지 않는다. Streamlit이 선택을 기록하는 곳은 `.stApp`의
+  `color-scheme`이므로 CSS `light-dark()`로 클라이언트에 위임한다.
+  (서버 값은 rerun이 보장되는 곳 — Plotly figure, iframe 인자 — 에만 쓴다.)
+- **`color-scheme`을 직접 선언하지 말 것.** 우리가 `light dark`로 덮어쓰면
+  `light-dark()`가 앱의 테마 선택 대신 OS 설정을 따라간다(전환이 먹지 않는 원인).
+- 토큰은 `:root`가 아니라 **`.stApp`에 정의**한다 — `:root`의 color-scheme은 normal이라
+  `light-dark()`가 항상 라이트로 해석된다.
+
 ## Python/데이터
 
 - numpy 스칼라는 JSON 직렬화 전 float()/int() 변환.

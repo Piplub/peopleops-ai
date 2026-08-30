@@ -466,13 +466,25 @@ def _theme_css(mtime: float) -> str:
     return (_APP_ROOT / "assets" / "theme.css").read_text(encoding="utf-8")
 
 
+def _is_dark() -> bool:
+    """활성 테마. 읽지 못하면 라이트로 폴백한다 (색을 추측하지 않는다)."""
+    try:
+        return st.context.theme.type == "dark"
+    except Exception:
+        return False
+
+
 def inject_theme() -> None:
     """매 실행 단일 <style> 블록으로 주입 (skip-if-exists 금지 — 수정이 반영되어야 한다).
 
+    라이트/다크는 CSS light-dark()가 .stApp의 color-scheme을 보고 고른다 —
+    서버에서 판정해 다른 CSS를 내려보내면 안 된다. 앱 메뉴의 테마 전환은 rerun을
+    일으키지 않아 서버 값이 갱신되지 않고, 우리 카드만 라이트로 남는다(실제 버그).
+
     st.html()은 이 버전에서 <style>을 DOM에 남기지 않아 markdown 경로를 쓴다.
     """
-    css_path = _APP_ROOT / "assets" / "theme.css"
-    st.markdown(f"<style>{_theme_css(css_path.stat().st_mtime)}</style>",
+    base = _APP_ROOT / "assets" / "theme.css"
+    st.markdown(f"<style>{_theme_css(base.stat().st_mtime)}</style>",
                 unsafe_allow_html=True)
 
 
@@ -770,13 +782,6 @@ def team_trend_chart(bundle, team: str, metric: str, metric_label: str,
     fig.update_yaxes(title_text=metric_label, row=1, col=1)
     fig.update_yaxes(title_text="인원", row=2, col=1)
     return apply_chart_theme(fig, height=430)
-
-
-def _is_dark() -> bool:
-    try:
-        return st.context.theme.type == "dark"
-    except Exception:
-        return False
 
 
 def apply_chart_theme(fig: go.Figure, height: int) -> go.Figure:

@@ -5,7 +5,7 @@
 
 [client]
 # 포트폴리오 데모에서 Deploy 버튼·개발 메뉴가 첫인상을 "미배포 localhost"로 만든다
-toolbarMode = "minimal"
+toolbarMode = "viewer"
 
 [server]
 enableStaticServing = true      # static/ → app/static/ 로 서빙 (폰트 셀프 호스팅)

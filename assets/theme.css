@@ -11,138 +11,67 @@
  *  - 무한 반복 애니메이션은 화면당 1개 (HIGH 시그널 카드의 border beam)
  */
 
-:root {
-  /* ── 색: neutral 램프 (Tailwind v4 OKLCH 기반 — shadcn/Untitled 공통) ── */
+/* 토큰은 .stApp에 정의한다 — light-dark()는 요소의 color-scheme으로 값을 고르는데,
+   Streamlit이 테마 선택을 반영하는 곳이 .stApp의 color-scheme이기 때문이다.
+   (:root는 color-scheme이 normal이라 항상 라이트로 해석된다.)
+
+   서버에서 테마를 판정해 다른 CSS를 내려보내면 안 된다 — 앱 메뉴의 테마 전환은
+   rerun을 일으키지 않아 서버 값이 갱신되지 않고, 카드만 라이트로 남는다. */
+.stApp {
+  /* color-scheme은 선언하지 않는다 — Streamlit이 테마 선택을 여기에 기록하며,
+     우리가 덮어쓰면 light-dark()가 그 선택 대신 OS 설정을 따라간다(실제 버그). */
+
+  /* 무채색 램프 (Tailwind v4 OKLCH 기반 — shadcn/Untitled 공통) */
   --n-50:  #FAFAFA;  --n-100: #F5F5F5;  --n-200: #E5E5E5;  --n-300: #D4D4D4;
   --n-400: #A3A3A3;  --n-500: #737373;  --n-600: #525252;  --n-700: #404040;
   --n-800: #262626;  --n-900: #171717;  --n-950: #0A0A0A;
 
-  /* 텍스트 4단계 위계 (대시보드는 2단계로 부족하다) */
-  --text-primary:    var(--n-900);
-  --text-secondary:  var(--n-700);
-  --text-tertiary:   var(--n-600);
-  --text-quaternary: var(--n-500);
+  /* 텍스트 4단계 위계 — 다크에서 n-500(#737373)은 3.8:1로 AA 미달이라 한 단계 밝힌다 */
+  --text-primary:    light-dark(#171717, #FAFAFA);
+  --text-secondary:  light-dark(#404040, #D4D4D4);
+  --text-tertiary:   light-dark(#525252, #D4D4D4);
+  --text-quaternary: light-dark(#737373, #A3A3A3);
 
-  /* 배경 4단계 */
-  --bg-primary:    #FFFFFF;
-  --bg-secondary:  var(--n-50);
-  --bg-tertiary:   var(--n-100);
-  --bg-quaternary: var(--n-200);
+  /* 배경 4단계 — 다크에서는 카드가 배경보다 한 단계 밝다 */
+  --bg-primary:    light-dark(#FFFFFF, #171717);
+  --bg-secondary:  light-dark(#FAFAFA, #0F0F0F);
+  --bg-tertiary:   light-dark(#F5F5F5, #262626);
+  --bg-quaternary: light-dark(#E5E5E5, #333333);
 
-  /* 테두리 3단계 */
-  --border-primary:   var(--n-300);
-  --border-secondary: var(--n-200);
-  --border-tertiary:  var(--n-100);
+  /* 테두리 — 다크는 솔리드 그레이가 아니라 알파 화이트 (어떤 배경 위에서도 자연스럽다) */
+  --border-primary:   light-dark(#D4D4D4, rgb(255 255 255 / 0.16));
+  --border-secondary: light-dark(#E5E5E5, rgb(255 255 255 / 0.10));
+  --border-tertiary:  light-dark(#F5F5F5, rgb(255 255 255 / 0.06));
 
   /* 액센트 — 화면 전체에서 유일한 유채색 계열 */
-  --accent-50:  #EEF2FF;  --accent-100: #E0E7FF;  --accent-200: #C7D2FE;
-  --accent-500: #6366F1;  --accent-600: #4F46E5;  --accent-700: #4338CA;
+  --accent-50:  light-dark(#EEF2FF, #1E1B4B);
+  --accent-100: light-dark(#E0E7FF, #262262);
+  --accent-200: light-dark(#C7D2FE, #3730A3);
+  --accent-500: light-dark(#6366F1, #818CF8);
+  --accent-600: light-dark(#4F46E5, #A5B4FC);
+  --accent-700: light-dark(#4338CA, #C7D2FE);
 
-  /* ── 간격: 4px 배수만. 비스케일 값(14px, 18px)이 아마추어해 보이는 원인 ── */
+  /* 간격: 4px 배수만. 비스케일 값(14px, 18px)이 아마추어해 보이는 원인 */
   --s-1: 4px;  --s-2: 8px;   --s-3: 12px;  --s-4: 16px;
   --s-5: 20px; --s-6: 24px;  --s-8: 32px;  --s-10: 40px;
 
-  /* ── radius: 중첩 규칙 — 바깥이 항상 안쪽보다 크다 ── */
+  /* radius: 중첩 규칙 — 바깥이 항상 안쪽보다 크다 */
   --r-sm: 6px;   --r-md: 8px;   --r-lg: 12px;  --r-full: 9999px;
 
-  /* ── 그림자: 낮은 알파 + 다층. lg 이상은 떠 있는 것(팝오버)에만 ── */
-  --shadow-xs: 0 1px 2px rgb(10 10 10 / 0.05);
-  --shadow-sm: 0 1px 3px rgb(10 10 10 / 0.08), 0 1px 2px -1px rgb(10 10 10 / 0.06);
-  --shadow-md: 0 4px 6px -1px rgb(10 10 10 / 0.07), 0 2px 4px -2px rgb(10 10 10 / 0.05);
-  --shadow-lg: 0 12px 16px -4px rgb(10 10 10 / 0.08), 0 4px 6px -2px rgb(10 10 10 / 0.03);
+  /* 그림자: 고도는 blur가 아니라 1px 헤어라인으로. lg 이상은 떠 있는 것에만 */
+  --shadow-xs: light-dark(0 1px 2px rgb(10 10 10 / 0.05), 0 1px 2px rgb(0 0 0 / 0.4));
+  --shadow-sm: light-dark(0 1px 3px rgb(10 10 10 / 0.08), 0 1px 3px rgb(0 0 0 / 0.5));
+  --shadow-md: light-dark(0 4px 6px -1px rgb(10 10 10 / 0.07), 0 4px 6px -1px rgb(0 0 0 / 0.5));
+  --shadow-lg: light-dark(0 12px 16px -4px rgb(10 10 10 / 0.08), 0 12px 16px -4px rgb(0 0 0 / 0.5));
 
-  /* ── 모션: 작은 요소는 짧게, 큰 요소는 길게 ── */
-  --ease-out: cubic-bezier(.16, 1, .3, 1);    /* 진입·확장 */
-  --ease-std: cubic-bezier(.4, 0, .2, 1);     /* hover·색상·그림자 */
-  --dur-1: 120ms;   /* 칩·아이콘 */
-  --dur-2: 180ms;   /* 카드 elevation */
-  --dur-3: 320ms;   /* 진입·아코디언 */
+  /* 모션: 작은 요소는 짧게, 큰 요소는 길게 */
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-std: cubic-bezier(.4, 0, .2, 1);
+  --dur-1: 120ms;
+  --dur-2: 180ms;
+  --dur-3: 320ms;
 }
 
-
-/* ── 다크 모드 ────────────────────────────────────────────────────────
-   토큰만 재정의한다 — 컴포넌트 규칙은 한 줄도 바뀌지 않는다.
-   Streamlit은 사용자가 테마를 고르면 <html>에 data-theme를 남기고,
-   'system' 설정이면 아무것도 남기지 않으므로 prefers-color-scheme도 함께 본다.
-   테두리는 솔리드 그레이가 아니라 알파 화이트를 쓴다 — 어떤 배경 위에서도 자연스럽다. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --text-primary:    var(--n-50);
-    --text-secondary:  var(--n-300);
-    --text-tertiary:   #D4D4D4;   /* 다크에서 n-400은 본문 대비가 부족하다 */
-    --text-quaternary: var(--n-400);   /* n-500(#737373)은 3.8:1로 AA 미달 */
-
-    --bg-primary:    #171717;   /* 카드는 배경보다 한 단계 밝게 */
-    --bg-secondary:  #0F0F0F;
-    --bg-tertiary:   #262626;
-    --bg-quaternary: #333333;
-
-    --border-primary:   rgb(255 255 255 / 0.16);
-    --border-secondary: rgb(255 255 255 / 0.10);
-    --border-tertiary:  rgb(255 255 255 / 0.06);
-
-    --accent-50:  #1E1B4B;  --accent-100: #262262;  --accent-200: #3730A3;
-    --accent-500: #818CF8;  --accent-600: #A5B4FC;  --accent-700: #C7D2FE;
-
-    --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.4);
-    --shadow-sm: 0 1px 3px rgb(0 0 0 / 0.5), 0 1px 2px -1px rgb(0 0 0 / 0.4);
-    --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.4);
-    --shadow-lg: 0 12px 16px -4px rgb(0 0 0 / 0.5), 0 4px 6px -2px rgb(0 0 0 / 0.3);
-  }
-}
-
-:root[data-theme="dark"] {
-  --text-primary:    var(--n-50);
-  --text-secondary:  var(--n-300);
-  --text-tertiary:   #D4D4D4;
-  --text-quaternary: var(--n-400);
-
-  --bg-primary:    #171717;
-  --bg-secondary:  #0F0F0F;
-  --bg-tertiary:   #262626;
-  --bg-quaternary: #333333;
-
-  --border-primary:   rgb(255 255 255 / 0.16);
-  --border-secondary: rgb(255 255 255 / 0.10);
-  --border-tertiary:  rgb(255 255 255 / 0.06);
-
-  --accent-50:  #1E1B4B;  --accent-100: #262262;  --accent-200: #3730A3;
-  --accent-500: #818CF8;  --accent-600: #A5B4FC;  --accent-700: #C7D2FE;
-
-  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-sm: 0 1px 3px rgb(0 0 0 / 0.5), 0 1px 2px -1px rgb(0 0 0 / 0.4);
-  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.4);
-  --shadow-lg: 0 12px 16px -4px rgb(0 0 0 / 0.5), 0 4px 6px -2px rgb(0 0 0 / 0.3);
-}
-
-/* 우선순위 칩: 다크에서 라이트용 파스텔 배경은 대비가 무너진다 — 반전 매핑 */
-:root[data-theme="dark"] .po-chip[data-priority="HIGH"] {
-  --chip-bg: #2A1113; --chip-fg: #FCA5A5; --chip-ring: #7F1D1D; --chip-dot: #F87171;
-}
-:root[data-theme="dark"] .po-chip[data-priority="ATTENTION"] {
-  --chip-bg: #2A1608; --chip-fg: #FDBA74; --chip-ring: #7C2D12; --chip-dot: #FB923C;
-}
-:root[data-theme="dark"] .po-chip[data-priority="CANDIDATE"] {
-  --chip-bg: #1C1C1C; --chip-fg: #D4D4D4; --chip-ring: rgb(255 255 255 / 0.12); --chip-dot: #A3A3A3;
-}
-:root[data-theme="dark"] .po-chip[data-priority="DATA_QUALITY"] {
-  --chip-bg: #1E1633; --chip-fg: #C4B5FD; --chip-ring: #5B21B6; --chip-dot: #A78BFA;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .po-chip[data-priority="HIGH"] {
-    --chip-bg: #2A1113; --chip-fg: #FCA5A5; --chip-ring: #7F1D1D; --chip-dot: #F87171;
-  }
-  :root:not([data-theme="light"]) .po-chip[data-priority="ATTENTION"] {
-    --chip-bg: #2A1608; --chip-fg: #FDBA74; --chip-ring: #7C2D12; --chip-dot: #FB923C;
-  }
-  :root:not([data-theme="light"]) .po-chip[data-priority="CANDIDATE"] {
-    --chip-bg: #1C1C1C; --chip-fg: #D4D4D4; --chip-ring: rgb(255 255 255 / 0.12); --chip-dot: #A3A3A3;
-  }
-  :root:not([data-theme="light"]) .po-chip[data-priority="DATA_QUALITY"] {
-    --chip-bg: #1E1633; --chip-fg: #C4B5FD; --chip-ring: #5B21B6; --chip-dot: #A78BFA;
-  }
-}
 
 /* 한글은 라틴보다 line-height를 넉넉히 잡아야 읽힌다 */
 html, body, [class*="st-"] { -webkit-font-smoothing: antialiased; }
@@ -168,7 +97,8 @@ table td, table th {
   border-radius: var(--r-lg);
   padding: var(--s-5) var(--s-6);
   background:
-    radial-gradient(120% 80% at 50% -25%, rgb(99 102 241 / 0.05), transparent 62%),
+    radial-gradient(120% 80% at 50% -25%,
+        light-dark(rgb(99 102 241 / 0.05), rgb(129 140 248 / 0.08)), transparent 62%),
     var(--bg-primary);
   box-shadow: inset 0 0 0 1px var(--border-secondary), var(--shadow-xs);
   transition: box-shadow var(--dur-2) var(--ease-std),
@@ -229,10 +159,22 @@ div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"]
   content: ""; width: 6px; height: 6px; border-radius: 50%;
   background: var(--chip-dot, var(--n-400)); flex: none;
 }
-.po-chip[data-priority="HIGH"]         { --chip-bg:#FEF2F2; --chip-fg:#B91C1C; --chip-ring:#FECACA; --chip-dot:#DC2626; }
-.po-chip[data-priority="ATTENTION"]    { --chip-bg:#FFF7ED; --chip-fg:#C2410C; --chip-ring:#FED7AA; --chip-dot:#EA580C; }
-.po-chip[data-priority="CANDIDATE"]    { --chip-bg:#FAFAFA; --chip-fg:#525252; --chip-ring:#E5E5E5; --chip-dot:#A3A3A3; }
-.po-chip[data-priority="DATA_QUALITY"] { --chip-bg:#F5F3FF; --chip-fg:#6D28D9; --chip-ring:#DDD6FE; --chip-dot:#7C3AED; }
+.po-chip[data-priority="HIGH"] {
+  --chip-bg: light-dark(#FEF2F2, #2A1113); --chip-fg: light-dark(#B91C1C, #FCA5A5);
+  --chip-ring: light-dark(#FECACA, #7F1D1D); --chip-dot: light-dark(#DC2626, #F87171);
+}
+.po-chip[data-priority="ATTENTION"] {
+  --chip-bg: light-dark(#FFF7ED, #2A1608); --chip-fg: light-dark(#C2410C, #FDBA74);
+  --chip-ring: light-dark(#FED7AA, #7C2D12); --chip-dot: light-dark(#EA580C, #FB923C);
+}
+.po-chip[data-priority="CANDIDATE"] {
+  --chip-bg: light-dark(#FAFAFA, #1C1C1C); --chip-fg: light-dark(#525252, #D4D4D4);
+  --chip-ring: light-dark(#E5E5E5, rgb(255 255 255 / 0.12)); --chip-dot: light-dark(#A3A3A3, #A3A3A3);
+}
+.po-chip[data-priority="DATA_QUALITY"] {
+  --chip-bg: light-dark(#F5F3FF, #1E1633); --chip-fg: light-dark(#6D28D9, #C4B5FD);
+  --chip-ring: light-dark(#DDD6FE, #5B21B6); --chip-dot: light-dark(#7C3AED, #A78BFA);
+}
 
 /* ── 시그니처: HIGH 시그널 카드 하나에만 도는 border beam ──────────────
    화면당 1개 제한. conic-gradient의 대부분을 투명하게 둬야 '빔'이 짧고 고급스럽다. */
