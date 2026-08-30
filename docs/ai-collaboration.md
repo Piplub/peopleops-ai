@@ -48,6 +48,20 @@
 - 테스트 출력은 [scripts/test.sh](../scripts/test.sh)로 필터링 — 실패 시에만 상세를
   노출한다.
 
+## 6. 디자인 시스템
+
+토큰 하나를 바꾸면 화면 전체가 따라오도록 설계했다 — 색·간격·타이포·모션이
+`assets/theme.css`의 CSS 변수와 `.streamlit/config.toml`에 모여 있고, 컴포넌트
+규칙은 그 변수만 참조한다. 다크 모드가 **토큰 재정의만으로** 동작하는 것이
+그 설계의 검증이다(컴포넌트 CSS는 한 줄도 바뀌지 않는다).
+
+- 위계: 텍스트·배경 4단계, 테두리 3단계. 같은 층위는 같은 스타일을 강제하기 위해
+  읽기 전용 속성은 `field()`, 섹션 제목은 `section()`을 반드시 거친다.
+- 고도: 그림자로 띄우지 않고 1px 헤어라인(inset ring)으로 표현 — 레이아웃 시프트 0.
+- 모션 예산: 무한 반복은 화면당 1개(HIGH 신호 카드의 border beam)로 제한하고,
+  진입 애니메이션은 첫 렌더에만. `prefers-reduced-motion`에서는 최종 상태로 착지.
+- iframe 컴포넌트와 Plotly는 부모 테마를 상속하지 않으므로 토큰을 값으로 주입한다.
+
 ## 참고한 자료
 
 - [Claude Code Best Practices](https://code.claude.com/docs/en/best-practices) — CLAUDE.md 최소화, 탐색의 서브에이전트 격리

@@ -28,7 +28,8 @@ weight = 700
 style = "normal"
 
 [theme]
-base = "light"
+# base를 고정하지 않는다 — 사용자의 테마 선택(또는 시스템 설정)을 따르고,
+# 색은 아래 [theme.light]/[theme.dark]에서 각각 정의한다.
 font = "Pretendard, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
 headingFont = "Pretendard, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
 
@@ -39,15 +40,7 @@ baseFontWeight = 400
 headingFontSizes = ["1.875rem", "1.5rem", "1.25rem", "1.0625rem", "1rem", "0.9375rem"]
 headingFontWeights = [700, 600, 600, 600, 600, 600]
 
-# 색: neutral 램프(Tailwind v4 OKLCH — shadcn/Untitled 공통 기반) + 인디고 액센트 1개
-primaryColor = "#6366F1"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#FAFAFA"
-textColor = "#171717"
-linkColor = "#4F46E5"
 linkUnderline = false
-codeBackgroundColor = "#F5F5F5"
-codeTextColor = "#404040"
 
 # 형태: 카드 12px > 버튼 8px (중첩 radius — 안쪽이 항상 바깥보다 작다)
 baseRadius = "0.75rem"
@@ -86,6 +79,36 @@ grayColor = "#737373"
 grayBackgroundColor = "#FAFAFA"
 grayTextColor = "#525252"
 
-[theme.sidebar]
+# 색: neutral 램프(Tailwind v4 OKLCH — shadcn/Untitled 공통 기반) + 인디고 액센트 1개
+[theme.light]
+primaryColor = "#6366F1"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#FAFAFA"
+textColor = "#171717"
+linkColor = "#4F46E5"
+codeBackgroundColor = "#F5F5F5"
+codeTextColor = "#404040"
+borderColor = "#E5E5E5"
+dataframeBorderColor = "#E5E5E5"
+dataframeHeaderBackgroundColor = "#FAFAFA"
+
+[theme.light.sidebar]
 backgroundColor = "#FAFAFA"
 borderColor = "#E5E5E5"
+
+# 다크: 테두리는 솔리드 그레이가 아니라 알파 화이트 — 어떤 배경 위에서도 자연스럽다
+[theme.dark]
+primaryColor = "#818CF8"
+backgroundColor = "#0F0F0F"
+secondaryBackgroundColor = "#171717"
+textColor = "#FAFAFA"
+linkColor = "#A5B4FC"
+codeBackgroundColor = "#1C1C1C"
+codeTextColor = "#D4D4D4"
+borderColor = "rgba(255, 255, 255, 0.10)"
+dataframeBorderColor = "rgba(255, 255, 255, 0.10)"
+dataframeHeaderBackgroundColor = "#171717"
+
+[theme.dark.sidebar]
+backgroundColor = "#171717"
+borderColor = "rgba(255, 255, 255, 0.10)"

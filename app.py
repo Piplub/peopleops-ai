@@ -56,11 +56,25 @@ C_BORDER = "#E5E5E5"
 C_TEXT_TERTIARY = "#525252"
 C_TEXT_QUATERNARY = "#737373"
 
-# iframe 컴포넌트는 부모 CSS를 상속하지 않는다 — 토큰을 값으로 넘겨 화면이 갈라지지 않게 한다
-_COMPONENT_TOKENS = {
+# iframe 컴포넌트는 부모 CSS·테마를 상속하지 않는다 — 토큰을 값으로 넘겨야
+# 다크 모드에서 캡션 입력만 흰색으로 남는 사고가 나지 않는다.
+_COMPONENT_TOKENS_LIGHT = {
     "bg": "#FFFFFF", "fg": "#171717", "muted": C_TEXT_QUATERNARY,
     "border": C_BORDER, "accent": C_SERIES1, "radius": "8px",
 }
+_COMPONENT_TOKENS_DARK = {
+    "bg": "#171717", "fg": "#FAFAFA", "muted": "#A3A3A3",
+    "border": "rgba(255,255,255,0.14)", "accent": "#818CF8", "radius": "8px",
+}
+
+
+def component_tokens() -> dict:
+    """활성 테마에 맞는 컴포넌트 토큰. 테마를 못 읽으면 라이트로 폴백한다."""
+    try:
+        return (_COMPONENT_TOKENS_DARK if st.context.theme.type == "dark"
+                else _COMPONENT_TOKENS_LIGHT)
+    except Exception:
+        return _COMPONENT_TOKENS_LIGHT
 
 PRIORITY_DOT = {"HIGH": C_CRITICAL, "ATTENTION": C_SERIOUS,
                 "CANDIDATE": "#8a8984", "DATA_QUALITY": C_SERIES1}
@@ -675,7 +689,7 @@ def caption_rail(screen: str, blocks: list[tuple[str, str]]):
             for c in caps:
                 _render_caption_item(c, me)
             value = _mention_input(
-                tokens=_COMPONENT_TOKENS,
+                tokens=component_tokens(),
                 members=_mention_members(),
                 placeholder=("> 인용문 붙여넣기 · @ 멘션 검색\n"
                              "@Agent 멘션 시 Agent가 확인 후 답글을 남깁니다."),
@@ -716,6 +730,13 @@ def caption_layer(blocks: list[tuple[str, str]]):
 # 차트
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _series_colors() -> tuple[str, str, str]:
+    """(주 시리즈, 보조 bar, 회사 평균) — 다크에서는 한 단계 밝은 톤을 쓴다."""
+    if _is_dark():
+        return "#818CF8", "#4338CA", "#A3A3A3"
+    return C_SERIES1, C_SERIES2, C_MUTED
+
+
 def team_trend_chart(bundle, team: str, metric: str, metric_label: str,
                      baseline_value: float, percent: bool = False) -> go.Figure:
     tw = bundle.metrics.team_week
@@ -726,13 +747,14 @@ def team_trend_chart(bundle, team: str, metric: str, metric_label: str,
     y = rows[metric] * (100 if percent else 1)
     y_company = cw[metric] * (100 if percent else 1)
     recent_start, data_end = _window_bounds(bundle)
+    c_series, c_bar, c_company = _series_colors()
 
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.75, 0.25],
                         vertical_spacing=0.08)
     fig.add_trace(go.Scatter(x=x, y=y, name=f"{team} {metric_label}", mode="lines",
-                             line=dict(color=C_SERIES1, width=2.2)), row=1, col=1)
+                             line=dict(color=c_series, width=2.2)), row=1, col=1)
     fig.add_trace(go.Scatter(x=x, y=y_company, name="전사 평균", mode="lines",
-                             line=dict(color=C_MUTED, width=1.4)), row=1, col=1)
+                             line=dict(color=c_company, width=1.4)), row=1, col=1)
     fig.add_hline(y=baseline_value * (100 if percent else 1), line_dash="dash",
                   line_color=C_MUTED, line_width=1,
                   annotation_text="이전 12주 평균", annotation_font_color=C_MUTED,
@@ -741,39 +763,54 @@ def team_trend_chart(bundle, team: str, metric: str, metric_label: str,
                   line_width=0, annotation_text="최근 4주",
                   annotation_position="top left", annotation_font_color=C_MUTED)
     fig.add_trace(go.Bar(x=x, y=rows["headcount"], name="재직 인원",
-                         marker_color=C_SERIES2, opacity=0.9), row=2, col=1)
+                         marker_color=c_bar, opacity=0.9), row=2, col=1)
     fig.update_yaxes(title_text=metric_label, row=1, col=1)
     fig.update_yaxes(title_text="인원", row=2, col=1)
     return apply_chart_theme(fig, height=430)
 
 
+def _is_dark() -> bool:
+    try:
+        return st.context.theme.type == "dark"
+    except Exception:
+        return False
+
+
 def apply_chart_theme(fig: go.Figure, height: int) -> go.Figure:
     """모든 차트가 통과하는 단일 스타일.
 
-    Plotly는 Streamlit 테마(config.toml)의 폰트를 상속하지 않으므로 직접 지정한다.
+    Plotly는 Streamlit 테마(config.toml)를 상속하지 않으므로 폰트·색을 직접 지정한다.
+    다크 모드에서 축 글자가 배경에 묻히지 않도록 활성 테마를 읽어 색을 바꾼다.
     격자는 가로만 아주 옅게, 축선·틱은 제거 — 데이터가 아닌 것은 그리지 않는다.
     """
+    dark = _is_dark()
+    text = "#D4D4D4" if dark else C_TEXT_TERTIARY
+    muted = "#A3A3A3" if dark else C_TEXT_QUATERNARY
+    grid = "rgba(255,255,255,0.07)" if dark else C_GRID
+    hover_bg = "#262626" if dark else "#FFFFFF"
+    hover_border = "rgba(255,255,255,0.14)" if dark else C_BORDER
+
     fig.update_layout(
-        template="plotly_white", height=height, hovermode="x unified",
+        template="plotly_dark" if dark else "plotly_white",
+        height=height, hovermode="x unified",
         margin=dict(l=8, r=8, t=28, b=8),
-        font=dict(family="Pretendard, -apple-system, sans-serif",
-                  size=12, color=C_TEXT_TERTIARY),
+        font=dict(family="Pretendard, -apple-system, sans-serif", size=12, color=text),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0,
-                    bgcolor="rgba(0,0,0,0)",
-                    font=dict(size=11, color=C_TEXT_QUATERNARY)),
-        hoverlabel=dict(bgcolor="#FFFFFF", bordercolor=C_BORDER,
-                        font=dict(family="Pretendard, sans-serif", size=12)),
+                    bgcolor="rgba(0,0,0,0)", font=dict(size=11, color=muted)),
+        hoverlabel=dict(bgcolor=hover_bg, bordercolor=hover_border,
+                        font=dict(family="Pretendard, sans-serif", size=12, color=text)),
     )
-    fig.update_yaxes(gridcolor=C_GRID, zeroline=False, showline=False,
-                     ticks="", title_font=dict(size=11, color=C_TEXT_QUATERNARY))
+    fig.update_yaxes(gridcolor=grid, zeroline=False, showline=False,
+                     ticks="", title_font=dict(size=11, color=muted))
     fig.update_xaxes(showgrid=False, showline=False, ticks="", showspikes=False)
     return fig
 
 
 def lateness_chart(bundle, spike_date: str) -> go.Figure:
     day = bundle.metrics.company_day.sort_values("date_dt")
-    colors = [C_CRITICAL if d.isoformat() == spike_date else C_SERIES1
+    c_series, _, _ = _series_colors()
+    colors = [C_CRITICAL if d.isoformat() == spike_date else c_series
               for d in day["date_dt"]]
     fig = go.Figure(go.Bar(x=day["date_dt"], y=day["late_count"],
                            marker_color=colors, name="일별 지각 인원"))
@@ -1346,15 +1383,18 @@ def render_inbox():
     me = _current_profile_id()
     items = list_mentions_for(me)
     unread = sum(1 for c in items if me not in c.get("read_by", []))
-    title = f"📥 수신함 · 안 읽음 {unread}" if unread else "📥 수신함"
+    title = f"📥 수신함 · {unread}" if unread else "📥 수신함"
     with st.expander(title, expanded=bool(unread)):
         if not items:
-            st.caption("받은 멘션이 없습니다.")
+            st.markdown('<p class="po-field-label">받은 멘션이 없습니다.</p>',
+                        unsafe_allow_html=True)
         for c in items[:15]:
             is_unread = me not in c.get("read_by", [])
-            marker = "🔵" if is_unread else "⚪"
-            st.caption(f"{marker} **{display_name(c['author_id'])}** → "
-                       f"{c['block_label']} · {c['created_at'][5:16]}")
+            st.markdown(
+                f'<div class="po-inbox-meta{" po-inbox-meta--unread" if is_unread else ""}">'
+                f'<span class="po-note-author">{html.escape(display_name(c["author_id"]))}</span>'
+                f' → {html.escape(c["block_label"])} · {html.escape(c["created_at"][5:16])}</div>',
+                unsafe_allow_html=True)
             preview = c["text"].replace("\n", " ")
             preview = preview[:34] + ("…" if len(preview) > 34 else "")
             if st.button(preview or "(내용 없음)", key=f"inbox_{c['caption_id']}",

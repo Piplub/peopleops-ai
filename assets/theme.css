@@ -59,6 +59,91 @@
   --dur-3: 320ms;   /* 진입·아코디언 */
 }
 
+
+/* ── 다크 모드 ────────────────────────────────────────────────────────
+   토큰만 재정의한다 — 컴포넌트 규칙은 한 줄도 바뀌지 않는다.
+   Streamlit은 사용자가 테마를 고르면 <html>에 data-theme를 남기고,
+   'system' 설정이면 아무것도 남기지 않으므로 prefers-color-scheme도 함께 본다.
+   테두리는 솔리드 그레이가 아니라 알파 화이트를 쓴다 — 어떤 배경 위에서도 자연스럽다. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --text-primary:    var(--n-50);
+    --text-secondary:  var(--n-300);
+    --text-tertiary:   var(--n-400);
+    --text-quaternary: var(--n-500);
+
+    --bg-primary:    #171717;   /* 카드는 배경보다 한 단계 밝게 */
+    --bg-secondary:  #0F0F0F;
+    --bg-tertiary:   #262626;
+    --bg-quaternary: #333333;
+
+    --border-primary:   rgb(255 255 255 / 0.16);
+    --border-secondary: rgb(255 255 255 / 0.10);
+    --border-tertiary:  rgb(255 255 255 / 0.06);
+
+    --accent-50:  #1E1B4B;  --accent-100: #262262;  --accent-200: #3730A3;
+    --accent-500: #818CF8;  --accent-600: #A5B4FC;  --accent-700: #C7D2FE;
+
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-sm: 0 1px 3px rgb(0 0 0 / 0.5), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+    --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.4);
+    --shadow-lg: 0 12px 16px -4px rgb(0 0 0 / 0.5), 0 4px 6px -2px rgb(0 0 0 / 0.3);
+  }
+}
+
+:root[data-theme="dark"] {
+  --text-primary:    var(--n-50);
+  --text-secondary:  var(--n-300);
+  --text-tertiary:   var(--n-400);
+  --text-quaternary: var(--n-500);
+
+  --bg-primary:    #171717;
+  --bg-secondary:  #0F0F0F;
+  --bg-tertiary:   #262626;
+  --bg-quaternary: #333333;
+
+  --border-primary:   rgb(255 255 255 / 0.16);
+  --border-secondary: rgb(255 255 255 / 0.10);
+  --border-tertiary:  rgb(255 255 255 / 0.06);
+
+  --accent-50:  #1E1B4B;  --accent-100: #262262;  --accent-200: #3730A3;
+  --accent-500: #818CF8;  --accent-600: #A5B4FC;  --accent-700: #C7D2FE;
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 0.5), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 12px 16px -4px rgb(0 0 0 / 0.5), 0 4px 6px -2px rgb(0 0 0 / 0.3);
+}
+
+/* 우선순위 칩: 다크에서 라이트용 파스텔 배경은 대비가 무너진다 — 반전 매핑 */
+:root[data-theme="dark"] .po-chip[data-priority="HIGH"] {
+  --chip-bg: #2A1113; --chip-fg: #FCA5A5; --chip-ring: #7F1D1D; --chip-dot: #F87171;
+}
+:root[data-theme="dark"] .po-chip[data-priority="ATTENTION"] {
+  --chip-bg: #2A1608; --chip-fg: #FDBA74; --chip-ring: #7C2D12; --chip-dot: #FB923C;
+}
+:root[data-theme="dark"] .po-chip[data-priority="CANDIDATE"] {
+  --chip-bg: #1C1C1C; --chip-fg: #D4D4D4; --chip-ring: rgb(255 255 255 / 0.12); --chip-dot: #A3A3A3;
+}
+:root[data-theme="dark"] .po-chip[data-priority="DATA_QUALITY"] {
+  --chip-bg: #1E1633; --chip-fg: #C4B5FD; --chip-ring: #5B21B6; --chip-dot: #A78BFA;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .po-chip[data-priority="HIGH"] {
+    --chip-bg: #2A1113; --chip-fg: #FCA5A5; --chip-ring: #7F1D1D; --chip-dot: #F87171;
+  }
+  :root:not([data-theme="light"]) .po-chip[data-priority="ATTENTION"] {
+    --chip-bg: #2A1608; --chip-fg: #FDBA74; --chip-ring: #7C2D12; --chip-dot: #FB923C;
+  }
+  :root:not([data-theme="light"]) .po-chip[data-priority="CANDIDATE"] {
+    --chip-bg: #1C1C1C; --chip-fg: #D4D4D4; --chip-ring: rgb(255 255 255 / 0.12); --chip-dot: #A3A3A3;
+  }
+  :root:not([data-theme="light"]) .po-chip[data-priority="DATA_QUALITY"] {
+    --chip-bg: #1E1633; --chip-fg: #C4B5FD; --chip-ring: #5B21B6; --chip-dot: #A78BFA;
+  }
+}
+
 /* 한글은 라틴보다 line-height를 넉넉히 잡아야 읽힌다 */
 html, body, [class*="st-"] { -webkit-font-smoothing: antialiased; }
 .stMarkdown p, .stMarkdown li { line-height: 1.65; color: var(--text-secondary); }
@@ -373,4 +458,15 @@ section[data-testid="stSidebar"] button[kind="secondary"]:hover {
   margin: var(--s-2) 0; padding: var(--s-2) var(--s-3);
   border-radius: 0 var(--r-sm) var(--r-sm) 0;
   color: var(--text-tertiary); font-size: 0.875rem;
+}
+
+/* ── 수신함 ── */
+.po-inbox-meta {
+  display: flex; align-items: center; gap: var(--s-1);
+  font-size: 0.75rem; color: var(--text-quaternary);
+  margin: var(--s-2) 0 2px;
+}
+.po-inbox-meta--unread::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent-500); flex: none;
 }
