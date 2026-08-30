@@ -441,11 +441,13 @@ def go_to(screen: str, **selection) -> None:
 
 
 @st.cache_data(show_spinner=False)
-def _theme_css(_mtime: float) -> str:
+def _theme_css(mtime: float) -> str:
     """디자인 토큰·컴포넌트 CSS.
 
-    mtime을 캐시 키로 받는다 — 내용만 캐시하면 파일을 고쳐도 반영되지 않는다
-    (주입 스타일은 매 실행 갱신되어야 한다는 규칙과 같은 이유).
+    mtime을 캐시 키로 받는다 — 내용만 캐시하면 파일을 고쳐도 반영되지 않는다.
+    인자명에 언더스코어를 붙이면 Streamlit이 해싱에서 제외해 캐시가 영원히
+    무효화되지 않으므로(실제로 그렇게 만들었다가 CSS 수정이 반영되지 않았다)
+    반드시 언더스코어 없는 이름을 쓴다.
     """
     return (_APP_ROOT / "assets" / "theme.css").read_text(encoding="utf-8")
 
@@ -590,8 +592,10 @@ def _render_caption_item(c: dict, me: str):
         return
 
     edited = " · 수정됨" if c.get("edited_at") else ""
-    st.markdown(f"{_author_icon(c['author_id'])} **{display_name(c['author_id'])}** · "
-                f"{c['created_at'][:16]}{edited}")
+    st.markdown(
+        f'<div class="po-note-meta">{_author_icon(c["author_id"])} '
+        f'<span class="po-note-author">{html.escape(display_name(c["author_id"]))}</span>'
+        f' · {html.escape(c["created_at"][:16])}{edited}</div>', unsafe_allow_html=True)
     if c.get("quote"):
         st.markdown("\n".join(f"> {line}" for line in c["quote"].splitlines()))
     st.markdown(_chipify(c["text"]))
@@ -792,16 +796,21 @@ def _draft_box(parsed: dict, key_prefix: str):
     record = next((f for f in load_followups() if f["followup_id"] == fid), None)
     if record is None:
         return
-    with st.container(border=True):
-        st.caption(f"📝 AI 초안 ({record['generation_mode']}) — 자동 발송되지 않으며 "
-                   f"인사담당자의 검토·수정이 필요합니다")
-        st.markdown(f"**{record['subject']}**")
-        st.markdown(record["body"])
-        for i, q in enumerate(record["questions"], 1):
-            st.markdown(f"{i}. {q}")
-        st.caption(record["footer"])
-        if st.button("📝 팔로업 센터에서 검토하기", key=f"{key_prefix}_gofu"):
-            go_to(SCREEN_FOLLOWUP, selected_followup_id=fid)
+    mode = {"llm_assisted": "LLM-assisted",
+            "template_fallback": "Template fallback"}.get(record["generation_mode"],
+                                                          record["generation_mode"])
+    body_html = "".join(f"<p>{html.escape(line)}</p>"
+                        for line in record["body"].split("\n") if line.strip())
+    questions_html = "".join(f"<li>{html.escape(q)}</li>" for q in record["questions"])
+    st.markdown(
+        f'<div class="po-draft">'
+        f'  <span class="po-draft-tag">AI 초안 · {html.escape(mode)}</span>'
+        f'  <p class="po-draft-subject">{html.escape(record["subject"])}</p>'
+        f'  <div class="po-answer">{body_html}<ul>{questions_html}</ul></div>'
+        f'  <p class="po-field-label">{html.escape(record["footer"])}</p>'
+        f'</div>', unsafe_allow_html=True)
+    if st.button("📝 팔로업 센터에서 검토하기", key=f"{key_prefix}_gofu"):
+        go_to(SCREEN_FOLLOWUP, selected_followup_id=fid)
 
 
 def _chat_signal_actions(bundle, parsed: dict, key_prefix: str):
@@ -833,7 +842,8 @@ def render_assistant_entry(bundle, entry: dict, key_prefix: str):
         st.error(entry["error"])
         return
     parsed = entry.get("parsed") or {}
-    st.markdown(render_response_markdown(parsed))
+    st.markdown(f'<div class="po-answer">\n\n{render_response_markdown(parsed)}\n\n</div>',
+                unsafe_allow_html=True)
     if entry.get("guardrail"):
         st.caption("🛡️ 안전 가드레일이 작동해 응답이 조정되었습니다.")
     _draft_box(parsed, key_prefix)

@@ -89,8 +89,16 @@ table td, table th {
   transition: box-shadow var(--dur-2) var(--ease-std),
               transform var(--dur-2) var(--ease-std);
 }
-.po-card:hover {
+/* 카드 전체가 클릭 대상이라 투명 오버레이 버튼이 카드를 덮고 있다.
+   포인터는 그 버튼 위에 있으므로 .po-card:hover는 발화하지 않는다 —
+   버튼과 카드를 함께 감싸는 래퍼의 hover로 안쪽 카드를 스타일링해야 한다. */
+.po-card:hover,
+div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"]
+    > div[data-testid="stMarkdown"] .signal-card-marker):hover .po-card {
   transform: translateY(-2px);   /* 4px 이상은 둥둥 떠 보인다 */
+  background:
+    radial-gradient(120% 80% at 50% -25%, rgb(99 102 241 / 0.09), transparent 62%),
+    var(--bg-secondary);
   box-shadow: inset 0 0 0 1px var(--accent-200), var(--shadow-md);
 }
 
@@ -197,10 +205,19 @@ div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"]
 @keyframes po-skel { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
 /* ── Streamlit 요소 보정 ── */
+/* KPI 카드는 델타(vs 이전 12주) 유무로 한 줄 차이가 나 높이가 어긋난다.
+   컬럼은 이미 같은 높이로 늘어나므로 안쪽 래퍼들이 그 높이를 채우게 한다
+   (min-height 같은 매직 넘버를 쓰지 않는다 — 내용이 바뀌면 다시 어긋난다). */
+div[data-testid="stColumn"] > div[data-testid="stVerticalBlock"] { height: 100%; }
+div[data-testid="stColumn"] div[data-testid="stElementContainer"]:has(> [data-testid="stMetric"]) {
+  height: 100%;
+}
 [data-testid="stMetric"] {
   background: var(--bg-primary); border-radius: var(--r-lg);
   padding: var(--s-4) var(--s-5);
   box-shadow: inset 0 0 0 1px var(--border-secondary), var(--shadow-xs);
+  height: 100%;
+  display: flex; flex-direction: column; gap: 2px;
 }
 [data-testid="stMetricLabel"] p { color: var(--text-quaternary) !important; font-size: 0.8125rem !important; }
 .stTabs [data-baseweb="tab"] { font-weight: 600; }
@@ -295,3 +312,65 @@ section[data-testid="stSidebar"] button[kind="secondary"]:hover {
 }
 .po-note-author { font-weight: 600; color: var(--text-secondary); }
 .po-note-text { font-size: 0.875rem; color: var(--text-secondary); line-height: 1.6; }
+
+/* ── Agent 답변 ──────────────────────────────────────────────────────
+   응답 마크다운(**핵심 근거** 등)은 Notion 코멘트와 공유하는 계약이라 바꾸지 않고,
+   문단 첫머리의 강조를 섹션 라벨로 승격시켜 화면 안에서 위계를 만든다. */
+.po-answer p { color: var(--text-secondary); line-height: 1.7; margin: 0 0 var(--s-2); }
+.po-answer p > strong:first-child {
+  display: inline-block;
+  font-size: 0.8125rem; font-weight: 600; color: var(--text-quaternary);
+  letter-spacing: 0.01em; margin-top: var(--s-3);
+}
+.po-answer ul { margin: 0 0 var(--s-3); padding-left: 1.1rem; }
+.po-answer li { color: var(--text-secondary); line-height: 1.7; margin-bottom: 2px; }
+.po-answer li::marker { color: var(--n-300); }
+
+/* ── AI 초안 카드 — 검토 대기 상태를 시각적으로 구분 ── */
+.po-draft {
+  border-radius: var(--r-lg); padding: var(--s-5) var(--s-6);
+  background: linear-gradient(180deg, var(--accent-50) 0%, var(--bg-primary) 42%);
+  box-shadow: inset 0 0 0 1px var(--accent-200);
+}
+.po-draft-tag {
+  display: inline-flex; align-items: center; gap: var(--s-1);
+  font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--accent-700); text-transform: uppercase;
+}
+.po-draft-subject {
+  font-size: 1rem; font-weight: 600; color: var(--text-primary);
+  margin: var(--s-2) 0 var(--s-3);
+}
+
+/* ── 캡션 레일 ── */
+.cap-card, .caption-rail-item {
+  border-radius: var(--r-md);
+  box-shadow: inset 0 0 0 1px var(--border-secondary);
+  background: var(--bg-primary);
+}
+
+/* 채팅 말풍선: 사용자 발화만 옅은 배경으로 구분 (Agent 답변은 문서처럼 읽히게 둔다) */
+[data-testid="stChatMessage"] { background: transparent; padding: var(--s-2) 0; }
+[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
+  background: var(--bg-secondary);
+  border-radius: var(--r-lg);
+  padding: var(--s-3) var(--s-4);
+  box-shadow: inset 0 0 0 1px var(--border-tertiary);
+}
+
+/* 캡션 레일 헤더 — 노트/캡션과 같은 메타 규격 */
+.cap-head {
+  font-size: 0.75rem; color: var(--text-quaternary);
+  padding-bottom: var(--s-2); margin-bottom: var(--s-2);
+  border-bottom: 1px solid var(--border-tertiary);
+}
+.cap-head b { color: var(--text-secondary); font-weight: 600; }
+
+/* 인용문: 좌측 라인 + 옅은 배경으로 본문과 구분 */
+.po-answer blockquote, [data-testid="stMarkdown"] blockquote {
+  border-left: 2px solid var(--accent-200);
+  background: var(--bg-secondary);
+  margin: var(--s-2) 0; padding: var(--s-2) var(--s-3);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  color: var(--text-tertiary); font-size: 0.875rem;
+}
