@@ -283,3 +283,43 @@ def test_agent_reply_deletable_only_by_mentioned_user(tmp_path, monkeypatch):
 
     mine = cp.add_caption("s", "b", "L", "내 캡션", "P001", mentions=["P002"])
     assert "error" in cp.delete_caption(mine["caption_id"], "P002")   # 멘션돼도 남의 글은 불가
+
+
+def test_note_edit_delete_is_author_only(tmp_path, monkeypatch):
+    """기록 수정·삭제 권한은 store가 강제한다 (UI가 우회할 수 없어야 한다)."""
+    from tools import followup as fu
+    monkeypatch.setattr(fu, "FOLLOWUPS_PATH", tmp_path / "followups.json")
+    fu._save_followups([{
+        "followup_id": "FU-x", "signal_id": "SIG-x", "status": "진행 전",
+        "title": "t", "target": "T팀", "signal_name_ko": "이슈", "priority": "HIGH",
+        "notes": [{"note_id": "NOTE-1", "at": "2026-08-30T00:00:00",
+                   "by": "작성자", "text": "원본"}],
+        "history": [], "created_at": "2026-08-30T00:00:00",
+    }])
+
+    assert "error" in fu.update_note("FU-x", "NOTE-1", "수정", author="남")
+    assert "error" in fu.delete_note("FU-x", "NOTE-1", author="남")
+    assert fu.load_followups()[0]["notes"][0]["text"] == "원본"   # 남의 수정은 반영 안 됨
+
+    ok = fu.update_note("FU-x", "NOTE-1", "수정본", author="작성자")
+    assert ok["notes"][0]["text"] == "수정본" and ok["notes"][0]["edited_at"]
+    assert "error" in fu.update_note("FU-x", "NOTE-없음", "x", author="작성자")
+
+    fu.delete_note("FU-x", "NOTE-1", author="작성자")
+    assert fu.load_followups()[0]["notes"] == []
+
+
+def test_legacy_followup_priority_is_backfilled(tmp_path, monkeypatch):
+    """구버전 레코드의 빈 priority는 연결된 시그널에서 소급 보충된다(빈 칩 방지)."""
+    from analytics.pipeline import get_bundle
+    from tools import followup as fu
+    monkeypatch.setattr(fu, "FOLLOWUPS_PATH", tmp_path / "followups.json")
+    signal = get_bundle().signals[0]
+    fu._save_followups([{
+        "followup_id": "FU-legacy", "signal_id": signal.signal_id, "status": "진행 전",
+        "title": "t", "target": signal.target, "signal_name_ko": signal.name_ko,
+        "history": [], "created_at": "2026-08-30T00:00:00",
+    }])
+    loaded = fu.load_followups()[0]
+    assert loaded["priority"] == signal.priority
+    assert loaded["priority_label_ko"].startswith(signal.priority)

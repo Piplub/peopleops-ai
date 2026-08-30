@@ -4,7 +4,20 @@
 <meta charset="utf-8" />
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: "Source Sans Pro", -apple-system, sans-serif; background: transparent; }
+  /* iframe은 부모의 폰트·테마를 상속하지 않는다 — 폰트를 직접 로드하고
+     색 토큰은 부모(Python)가 args.tokens로 내려준 값을 :root에 적용한다. */
+  @font-face {
+    font-family: "Pretendard"; font-weight: 400; font-style: normal; font-display: swap;
+    src: url("/app/static/fonts/Pretendard-Regular.woff2") format("woff2");
+  }
+  @font-face {
+    font-family: "Pretendard"; font-weight: 600; font-style: normal; font-display: swap;
+    src: url("/app/static/fonts/Pretendard-SemiBold.woff2") format("woff2");
+  }
+  body {
+    font-family: "Pretendard", -apple-system, BlinkMacSystemFont, sans-serif;
+    background: transparent;
+  }
   #wrap { position: relative; padding: 2px; }
   #editor {
     width: 100%; min-height: 96px; resize: vertical;
@@ -85,6 +98,10 @@
     const d = e.data;
     if (!d || d.type !== "streamlit:render") return;
     const args = d.args || {};
+    const T = args.tokens || {};
+    for (const [k, v] of Object.entries(T)) {
+      document.documentElement.style.setProperty("--" + k, v);
+    }
     members = args.members || [];
     editor.placeholder = args.placeholder || "";
     hintEl.textContent = args.hint || "";

@@ -37,6 +37,13 @@ DEFAULT_STATUS = "진행 전"
 # 신규 생성을 막는(=아직 처리 중인) 상태. "완료"/"보류"는 새 팔로업을 열 수 있다.
 OPEN_STATUSES = ("진행 전", "진행 중")
 
+PRIORITY_LABEL_KO = {"HIGH": "우선 확인", "ATTENTION": "확인 권장",
+                     "CANDIDATE": "탐색 신호", "DATA_QUALITY": "데이터 검증 필요"}
+
+
+def priority_label(priority: str) -> str:
+    return f"{priority} · {PRIORITY_LABEL_KO[priority]}" if priority in PRIORITY_LABEL_KO else ""
+
 # 구버전 레코드(단계형 라이프사이클) 호환용 상태 매핑
 _LEGACY_STATUS_MAP = {"AI_DRAFT": "진행 전", "REVIEWED": "진행 중",
                       "MONITORING": "진행 중", "CLOSED": "완료"}
@@ -62,10 +69,22 @@ def _migrate(record: dict) -> dict:
         record["status"] = _LEGACY_STATUS_MAP[record["status"]]
     record.setdefault("status", DEFAULT_STATUS)
     record.setdefault("title", f"{record.get('target', '')} {record.get('signal_name_ko', '')}".strip())
+    # 구버전 레코드는 priority가 비어 있어 UI에 빈 칩이 뜬다 —
+    # 연결된 시그널이 아직 존재하면 소급 보충한다(코드 수정 + 데이터 치유는 한 세트).
     record.setdefault("priority", "")
-    record.setdefault("priority_label_ko", "")
+    if not record["priority"] and record.get("signal_id"):
+        try:
+            signal = next((s for s in get_bundle().signals
+                           if s.signal_id == record["signal_id"]), None)
+            if signal is not None:
+                record["priority"] = signal.priority
+        except Exception:
+            pass          # 분석 번들을 못 읽어도 조회는 계속 동작해야 한다
+    record["priority_label_ko"] = priority_label(record["priority"])
     record.setdefault("start_date", (record.get("created_at") or "")[:10])
-    record.setdefault("notes", [])
+    # 기록에 id가 없으면 수정·삭제가 인덱스에 의존하게 된다(다른 기록이 지워지면 어긋남)
+    for note in record.setdefault("notes", []):
+        note.setdefault("note_id", new_id("NOTE"))
     record.pop("status_label_ko", None)
     return record
 
@@ -192,10 +211,7 @@ def create_followup(signal_id: str) -> dict:
         "signal_name_ko": signal.name_ko,
         "target": signal.target,                               # 관련 팀(또는 일자)
         "priority": signal.priority,                           # 중요도 = 관련 이슈의 검토 우선순위
-        "priority_label_ko": f"{signal.priority} · " + {
-            "HIGH": "우선 확인", "ATTENTION": "확인 권장",
-            "CANDIDATE": "탐색 신호", "DATA_QUALITY": "데이터 검증 필요",
-        }.get(signal.priority, ""),
+        "priority_label_ko": priority_label(signal.priority),
         "audience": template["audience"],
         "template_id": template_id,
         "generation_mode": generation_mode,
@@ -258,6 +274,60 @@ def add_note(followup_id: str, text: str, author: str) -> dict:
     record = next((f for f in items if f["followup_id"] == followup_id), None)
     if record is None:
         return {"error": f"존재하지 않는 followup_id: {followup_id}"}
-    record["notes"].append({"at": _now(), "by": author, "text": text.strip()})
+    record["notes"].append({"note_id": new_id("NOTE"), "at": _now(),
+                            "by": author, "text": text.strip()})
     _save_followups(items)
     return record
+
+
+def update_note(followup_id: str, note_id: str, text: str, author: str) -> dict:
+    """기록 수정 — 작성자 본인만 가능(권한은 store에서 강제한다)."""
+    if not text.strip():
+        return {"error": "기록 내용이 비어 있습니다."}
+    items = _load_for_write()
+    if items is None:
+        return {"error": CORRUPT_ERROR}
+    record = next((f for f in items if f["followup_id"] == followup_id), None)
+    if record is None:
+        return {"error": f"존재하지 않는 followup_id: {followup_id}"}
+    note = next((n for n in record.get("notes", []) if n.get("note_id") == note_id), None)
+    if note is None:
+        return {"error": "존재하지 않는 기록입니다."}
+    if note.get("by") != author:
+        return {"error": "본인이 작성한 기록만 수정할 수 있습니다."}
+    note["text"] = text.strip()
+    note["edited_at"] = _now()
+    _save_followups(items)
+    return record
+
+
+def delete_note(followup_id: str, note_id: str, author: str) -> dict:
+    """기록 삭제 — 작성자 본인만 가능."""
+    items = _load_for_write()
+    if items is None:
+        return {"error": CORRUPT_ERROR}
+    record = next((f for f in items if f["followup_id"] == followup_id), None)
+    if record is None:
+        return {"error": f"존재하지 않는 followup_id: {followup_id}"}
+    note = next((n for n in record.get("notes", []) if n.get("note_id") == note_id), None)
+    if note is None:
+        return {"error": "존재하지 않는 기록입니다."}
+    if note.get("by") != author:
+        return {"error": "본인이 작성한 기록만 삭제할 수 있습니다."}
+    record["notes"] = [n for n in record["notes"] if n.get("note_id") != note_id]
+    _save_followups(items)
+    return record
+
+
+def delete_followup(followup_id: str) -> dict:
+    """팔로업 삭제. 초안은 발송되지 않으므로 되돌릴 수 없는 외부 영향은 없다.
+
+    호출부(UI)에서 확인 절차를 거친다.
+    """
+    items = _load_for_write()
+    if items is None:
+        return {"error": CORRUPT_ERROR}
+    if not any(f["followup_id"] == followup_id for f in items):
+        return {"error": f"존재하지 않는 followup_id: {followup_id}"}
+    _save_followups([f for f in items if f["followup_id"] != followup_id])
+    return {"deleted": followup_id}

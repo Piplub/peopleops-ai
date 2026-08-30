@@ -252,3 +252,46 @@ section[data-testid="stSidebar"] button[kind="secondary"]:hover {
 /* KPI delta: Streamlit 기본 색 배지가 카드보다 강하다 — 텍스트만 남긴다 */
 [data-testid="stMetricDelta"] { background: transparent !important; padding: 0 !important; }
 [data-testid="stMetricDelta"] svg { height: 0.9em; width: 0.9em; }
+
+/* ── 필드 위계: 같은 층위는 같은 스타일 ──────────────────────────────
+   라벨은 항상 12px/quaternary, 값은 15px/primary. Streamlit 위젯 라벨도
+   같은 규격으로 맞춰 한 화면에 세 가지 라벨 크기가 섞이지 않게 한다. */
+.po-field { display: flex; flex-direction: column; gap: var(--s-1); }
+.po-field-label {
+  font-size: 0.75rem; font-weight: 500; line-height: 1.4;
+  color: var(--text-quaternary); letter-spacing: 0;
+}
+.po-field-value {
+  font-size: 0.9375rem; font-weight: 600; line-height: 1.5;
+  color: var(--text-primary);
+}
+.po-field-value--muted { font-weight: 400; color: var(--text-tertiary); }
+
+/* 위젯 라벨(selectbox·text_input·date_input)을 .po-field-label과 동일 규격으로 */
+[data-testid="stWidgetLabel"] p,
+[data-testid="stWidgetLabel"] label,
+.stTextInput label p, .stSelectbox label p, .stDateInput label p, .stTextArea label p {
+  font-size: 0.75rem !important;
+  font-weight: 500 !important;
+  color: var(--text-quaternary) !important;
+  line-height: 1.4 !important;
+}
+
+/* 섹션 제목 — 화면 안의 블록 구분자. h4 대신 이 클래스로 통일 */
+.po-section {
+  font-size: 0.9375rem; font-weight: 600; color: var(--text-primary);
+  margin: var(--s-6) 0 var(--s-2);
+}
+
+/* ── 기록(노트) 카드 ── */
+.po-note {
+  border-radius: var(--r-md); padding: var(--s-3) var(--s-4);
+  background: var(--bg-primary);
+  box-shadow: inset 0 0 0 1px var(--border-secondary);
+}
+.po-note-meta {
+  display: flex; align-items: center; gap: var(--s-2);
+  font-size: 0.75rem; color: var(--text-quaternary); margin-bottom: var(--s-1);
+}
+.po-note-author { font-weight: 600; color: var(--text-secondary); }
+.po-note-text { font-size: 0.875rem; color: var(--text-secondary); line-height: 1.6; }

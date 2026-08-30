@@ -28,7 +28,8 @@ from tools.captions import (add_caption, delete_caption, list_for_block,
                             list_mentions_for, mark_read, parse_mentions,
                             split_quote, update_caption)
 from tools.chat_sessions import create_session, get_session, list_sessions, save_turn
-from tools.followup import STATUSES, add_note, load_followups, update_followup
+from tools.followup import (STATUSES, add_note, delete_followup, delete_note,
+                            load_followups, update_followup, update_note)
 from tools.hr_analytics import analyze_team, compare_cohort
 from tools.playbook_search import search_investigation_playbook
 from tools.policy_search import search_hr_policy
@@ -42,13 +43,24 @@ _mention_input = components.declare_component(
 _history_sync = components.declare_component(
     "history_sync", path=str(_APP_ROOT / "components" / "history_sync"))
 
-# 검증된 기본 팔레트 (dataviz reference palette, light mode)
-C_SERIES1 = "#2a78d6"
-C_SERIES2 = "#eb6834"
-C_MUTED = "#52514e"
-C_CRITICAL = "#d03b3b"
-C_SERIOUS = "#ec835a"
-C_GRID = "#e8e7e3"
+# 차트 색 — assets/theme.css의 디자인 토큰과 같은 값을 쓴다.
+# Plotly는 Streamlit 테마를 상속하지 않으므로 여기서 한 번 더 정의해야 하며,
+# 두 곳이 갈라지면 화면 안에서 같은 의미가 다른 색으로 보인다.
+C_SERIES1 = "#4F46E5"          # accent-600
+C_SERIES2 = "#A5B4FC"          # accent-300 (보조 계열 — 인원 bar)
+C_MUTED = "#737373"            # neutral-500
+C_CRITICAL = "#DC2626"
+C_SERIOUS = "#EA580C"
+C_GRID = "#F0F0F0"             # 거의 보이지 않는 가로 격자
+C_BORDER = "#E5E5E5"
+C_TEXT_TERTIARY = "#525252"
+C_TEXT_QUATERNARY = "#737373"
+
+# iframe 컴포넌트는 부모 CSS를 상속하지 않는다 — 토큰을 값으로 넘겨 화면이 갈라지지 않게 한다
+_COMPONENT_TOKENS = {
+    "bg": "#FFFFFF", "fg": "#171717", "muted": C_TEXT_QUATERNARY,
+    "border": C_BORDER, "accent": C_SERIES1, "radius": "8px",
+}
 
 PRIORITY_DOT = {"HIGH": C_CRITICAL, "ATTENTION": C_SERIOUS,
                 "CANDIDATE": "#8a8984", "DATA_QUALITY": C_SERIES1}
@@ -448,6 +460,31 @@ def inject_theme() -> None:
                 unsafe_allow_html=True)
 
 
+def field(label: str, value: str, muted: bool = False) -> str:
+    """읽기 전용 필드 — 라벨/값 스타일을 한 곳에서 고정한다.
+
+    같은 층위(제목·라벨·값)가 화면마다 다른 크기로 렌더되는 것을 막기 위해
+    모든 읽기 전용 속성은 이 함수를 거친다.
+    """
+    cls = "po-field-value po-field-value--muted" if muted else "po-field-value"
+    return (f'<div class="po-field"><span class="po-field-label">{html.escape(label)}</span>'
+            f'<span class="{cls}">{value}</span></div>')
+
+
+def empty_state(icon: str, title: str, desc: str) -> None:
+    """빈 화면은 막다른 길이 아니라 다음 행동의 안내여야 한다."""
+    st.markdown(
+        f'<div class="po-empty">'
+        f'  <div class="po-empty-icon">{icon}</div>'
+        f'  <p class="po-empty-title">{html.escape(title)}</p>'
+        f'  <p class="po-empty-desc">{html.escape(desc)}</p>'
+        f'</div>', unsafe_allow_html=True)
+
+
+def section(title: str) -> None:
+    st.markdown(f'<p class="po-section">{html.escape(title)}</p>', unsafe_allow_html=True)
+
+
 def _card_metric(signal, flat: dict) -> str:
     """카드 하단 지표 — 지표 종류에 따라 표시할 값이 다르다. 없으면 생략."""
     if signal.metric == "overtime_avg" and "recent_avg" in flat:
@@ -634,6 +671,7 @@ def caption_rail(screen: str, blocks: list[tuple[str, str]]):
             for c in caps:
                 _render_caption_item(c, me)
             value = _mention_input(
+                tokens=_COMPONENT_TOKENS,
                 members=_mention_members(),
                 placeholder=("> 인용문 붙여넣기 · @ 멘션 검색\n"
                              "@Agent 멘션 시 Agent가 확인 후 답글을 남깁니다."),
@@ -700,12 +738,32 @@ def team_trend_chart(bundle, team: str, metric: str, metric_label: str,
                   annotation_position="top left", annotation_font_color=C_MUTED)
     fig.add_trace(go.Bar(x=x, y=rows["headcount"], name="재직 인원",
                          marker_color=C_SERIES2, opacity=0.9), row=2, col=1)
-    fig.update_yaxes(title_text=metric_label, gridcolor=C_GRID, row=1, col=1)
-    fig.update_yaxes(title_text="인원", gridcolor=C_GRID, row=2, col=1)
-    fig.update_xaxes(gridcolor=C_GRID)
-    fig.update_layout(template="plotly_white", height=430, hovermode="x unified",
-                      margin=dict(l=10, r=10, t=30, b=10),
-                      legend=dict(orientation="h", yanchor="bottom", y=1.02))
+    fig.update_yaxes(title_text=metric_label, row=1, col=1)
+    fig.update_yaxes(title_text="인원", row=2, col=1)
+    return apply_chart_theme(fig, height=430)
+
+
+def apply_chart_theme(fig: go.Figure, height: int) -> go.Figure:
+    """모든 차트가 통과하는 단일 스타일.
+
+    Plotly는 Streamlit 테마(config.toml)의 폰트를 상속하지 않으므로 직접 지정한다.
+    격자는 가로만 아주 옅게, 축선·틱은 제거 — 데이터가 아닌 것은 그리지 않는다.
+    """
+    fig.update_layout(
+        template="plotly_white", height=height, hovermode="x unified",
+        margin=dict(l=8, r=8, t=28, b=8),
+        font=dict(family="Pretendard, -apple-system, sans-serif",
+                  size=12, color=C_TEXT_TERTIARY),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0,
+                    bgcolor="rgba(0,0,0,0)",
+                    font=dict(size=11, color=C_TEXT_QUATERNARY)),
+        hoverlabel=dict(bgcolor="#FFFFFF", bordercolor=C_BORDER,
+                        font=dict(family="Pretendard, sans-serif", size=12)),
+    )
+    fig.update_yaxes(gridcolor=C_GRID, zeroline=False, showline=False,
+                     ticks="", title_font=dict(size=11, color=C_TEXT_QUATERNARY))
+    fig.update_xaxes(showgrid=False, showline=False, ticks="", showspikes=False)
     return fig
 
 
@@ -718,10 +776,8 @@ def lateness_chart(bundle, spike_date: str) -> go.Figure:
     fig.add_annotation(x=spike_date, y=int(day["late_count"].max()),
                        text="전사 지각 급증일", showarrow=True, arrowhead=2,
                        font=dict(color=C_CRITICAL))
-    fig.update_yaxes(title_text="지각 인원(명)", gridcolor=C_GRID)
-    fig.update_layout(template="plotly_white", height=380, hovermode="x",
-                      margin=dict(l=10, r=10, t=30, b=10))
-    return fig
+    fig.update_yaxes(title_text="지각 인원(명)")
+    return apply_chart_theme(fig, height=380)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1015,10 +1071,11 @@ def render_signal_analysis(bundle):
 
     with main_col:
         caption_anchor(blocks[0][0])
-        st.markdown("**탐지 근거** (일반화된 rule 기준, threshold는 synthetic demo 가정)")
+        section("탐지 근거")
+        st.caption("일반화된 rule 기준이며, threshold는 synthetic demo 가정입니다.")
         for r in signal.detection_reasons:
             st.markdown(f"- {r}")
-        st.markdown("**검토 우선순위 근거**")
+        section("검토 우선순위 근거")
         for r in signal.priority_reasons:
             st.markdown(f"- {r}")
         if signal.dq_warnings:
@@ -1041,7 +1098,8 @@ def render_signal_analysis(bundle):
             st.plotly_chart(lateness_chart(bundle, signal.target), width="stretch")
 
         caption_anchor(blocks[2][0])
-        st.markdown("**Evidence Pack** (모든 수치는 Python 분석 엔진이 계산)")
+        section("Evidence Pack")
+        st.caption("모든 수치는 Python 분석 엔진이 계산했습니다.")
         scalar_items = [e for e in signal.evidence if not isinstance(e.value, list)]
         st.dataframe([{"항목": e.label_ko, "값": e.value, "기간": e.period}
                       for e in scalar_items], width="stretch")
@@ -1059,7 +1117,8 @@ def render_signal_analysis(bundle):
                              width="stretch")
 
         caption_anchor(blocks[3][0])
-        st.markdown("**확인되지 않은 것** — 현재 데이터만으로 판단할 수 없는 영역")
+        section("확인되지 않은 것")
+        st.caption("현재 데이터만으로 판단할 수 없는 영역입니다.")
         for u in UNKNOWNS_BY_TYPE.get(signal.signal_type, []):
             st.markdown(f"- {u}")
 
@@ -1093,13 +1152,61 @@ def render_signal_analysis(bundle):
 # 화면 4 — 팔로업 센터 (페이지형)
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _render_note(fid: str, note: dict, me: str) -> None:
+    """기록 한 건 — 본인 작성분은 수정·삭제할 수 있다 (권한 판정은 store에서)."""
+    nid = note.get("note_id", "")
+    edit_key = f"edit_note_{nid}"
+
+    if st.session_state.get(edit_key):
+        with st.form(key=f"note_edit_form_{nid}"):
+            text = st.text_area("기록 수정", value=note["text"], height=90,
+                                key=f"note_edit_text_{nid}")
+            c1, c2 = st.columns(2)
+            save = c1.form_submit_button("저장", width="stretch")
+            cancel = c2.form_submit_button("취소", width="stretch")
+        if save:
+            result = update_note(fid, nid, text, author=me)
+            if result.get("error"):
+                st.error(result["error"])
+            else:
+                st.session_state.pop(edit_key, None)
+                st.rerun()
+        if cancel:
+            st.session_state.pop(edit_key, None)
+            st.rerun()
+        return
+
+    edited = " · 수정됨" if note.get("edited_at") else ""
+    st.markdown(
+        f'<div class="po-note">'
+        f'  <div class="po-note-meta"><span class="po-note-author">{html.escape(note["by"])}</span>'
+        f'  · {html.escape(note["at"][:16])}{edited}</div>'
+        f'  <div class="po-note-text">{html.escape(note["text"])}</div>'
+        f'</div>', unsafe_allow_html=True)
+
+    if note.get("by") == me and nid:
+        c1, c2, _ = st.columns([1, 1, 4])
+        if c1.button("수정", key=f"ne_{nid}", width="stretch"):
+            st.session_state[edit_key] = True
+            st.rerun()
+        if c2.button("삭제", key=f"nd_{nid}", width="stretch"):
+            result = delete_note(fid, nid, author=me)
+            if result.get("error"):
+                st.error(result["error"])
+            else:
+                st.rerun()
+
+
 def render_followup_center(bundle):
     st.subheader("Follow-up / Action Center")
     st.info("이 초안들은 **자동 발송되지 않습니다.** 인사담당자의 검토·수정 후에만 사용됩니다.")
     items = load_followups()
     if not items:
-        st.caption("생성된 follow-up이 없습니다. 시그널 분석 화면 또는 Calling Agent에서 "
-                   "초안을 생성해 보세요.")
+        empty_state("📝", "아직 생성된 팔로업이 없습니다",
+                    "시그널 분석 화면에서 신호를 열고 '확인 요청 초안 생성'을 누르면 "
+                    "여기에 검토 대기 항목으로 쌓입니다.")
+        if st.button("🔍 시그널 분석으로 이동", key="empty_go_signal"):
+            go_to(SCREEN_SIGNAL)
         return
 
     st.dataframe([{
@@ -1131,16 +1238,21 @@ def render_followup_center(bundle):
         p1, p2, p3 = st.columns(3)
         status = p1.selectbox("상태", STATUSES, index=STATUSES.index(record["status"]),
                               key=f"status_{fid}")
-        p2.markdown(f"중요도 (관련 이슈의 검토 우선순위)  \n"
-                    f"{priority_chip(record.get('priority', ''))}", unsafe_allow_html=True)
-        p3.markdown(f"관련 팀  \n**{record['target']}**")
+        priority = record.get("priority", "")
+        p2.markdown(field("검토 우선순위",
+                          priority_chip(priority) if priority else "—"),
+                    unsafe_allow_html=True)
+        p3.markdown(field("관련 팀", html.escape(record["target"])), unsafe_allow_html=True)
+
         p4, p5, p6 = st.columns(3)
-        p4.markdown(f"시작 날짜  \n**{record.get('start_date', '-')}**")
+        p4.markdown(field("시작 날짜", html.escape(record.get("start_date") or "—")),
+                    unsafe_allow_html=True)
         current_review = record.get("next_review_date")
         review_date = p5.date_input(
             "점검 날짜", value=date.fromisoformat(current_review) if current_review else None,
             key=f"review_{fid}")
-        p6.markdown(f"관련 이슈  \n**{record['signal_name_ko']}**")
+        p6.markdown(field("관련 이슈", html.escape(record["signal_name_ko"])),
+                    unsafe_allow_html=True)
 
         mode_label = {"llm_assisted": "LLM-assisted",
                       "template_fallback": "Template fallback"}.get(
@@ -1150,7 +1262,7 @@ def render_followup_center(bundle):
         subject = st.text_input("메일 제목", value=record["subject"], key=f"subj_{fid}")
         body = st.text_area("본문 (검토·수정 가능)", value=record["body"], height=180,
                             key=f"body_{fid}")
-        st.markdown("**확인 질문**")
+        section("확인 질문")
         for i, q in enumerate(record["questions"], 1):
             st.markdown(f"{i}. {q}")
         st.caption(record["footer"])
@@ -1167,11 +1279,9 @@ def render_followup_center(bundle):
                 st.success("저장되었습니다.")
                 st.rerun()
 
-        st.markdown("#### 기록")
+        section("기록")
         for note in record.get("notes", []):
-            with st.container(border=True):
-                st.markdown(f"**{note['by']}** · {note['at'][:16]}")
-                st.markdown(note["text"])
+            _render_note(fid, note, author_name)
         with st.form(key=f"note_form_{fid}", clear_on_submit=True):
             note_text = st.text_area("기록 추가 (확인 결과, 협의 내용 등)", height=80)
             if st.form_submit_button("기록 추가") and note_text.strip():
@@ -1184,6 +1294,18 @@ def render_followup_center(bundle):
         with st.expander("상태 변경 이력"):
             for h in record["history"]:
                 st.caption(f"{h['at']} — {h['from'] or '생성'} → {h['to']} ({h['by']})")
+
+        with st.expander("팔로업 삭제"):
+            st.caption("이 팔로업과 기록이 모두 삭제됩니다. 발송된 적이 없는 초안이므로 "
+                       "외부에 미치는 영향은 없지만, 되돌릴 수 없습니다.")
+            confirm = st.checkbox("삭제를 확인합니다", key=f"del_ok_{fid}")
+            if st.button("🗑 팔로업 삭제", key=f"del_fu_{fid}", disabled=not confirm):
+                result = delete_followup(fid)
+                if result.get("error"):
+                    st.error(result["error"])
+                else:
+                    st.session_state.pop("selected_followup_id", None)
+                    st.rerun()
 
     with rail_col:
         caption_rail(SCREEN_FOLLOWUP, blocks)
@@ -1251,7 +1373,7 @@ def _profile_dialog():
                        avatar_image_suffix=suffix)
         st.rerun()
     st.divider()
-    st.markdown("**새 프로필 추가**")
+    section("새 프로필 추가")
     new_name = st.text_input("이름", key="profile_new_name")
     new_avatar = st.text_input("이모지", value="🙂", key="profile_new_avatar")
     if st.button("＋ 추가", key="profile_add") and new_name.strip():
@@ -1278,7 +1400,7 @@ def render_sidebar(bundle):
                 st.rerun()
 
         st.divider()
-        st.markdown("**데이터 상태**")
+        section("데이터 상태")
         grid = bundle.metrics.week_grid
         st.caption(f"데이터 기간: {grid.iloc[0]['week_start'].isoformat()} ~ "
                    f"{bundle.metrics.reference_date.isoformat()} ({len(grid)}주)")
